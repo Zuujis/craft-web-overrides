@@ -13,7 +13,7 @@ import datetime, glob, hashlib, json, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO = os.environ.get("GITHUB_REPOSITORY", "zuujiscom/craft-web-overrides")
+REPO = os.environ.get("GITHUB_REPOSITORY", "zuujis-craft/craft-web-overrides")
 # Same as prepare.py's; the version and id end up in a release name and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 ID = re.compile(r"[0-9a-f]{8}")

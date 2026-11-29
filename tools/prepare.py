@@ -60,9 +60,31 @@ def patch_commits(src, app, patch):
     return label, commits
 
 
+# Owners our repos lived under before; patch branches made then still name them in Cargo.toml/Cargo.lock.
+MOVED_FROM = ("zuujiscom",)
+
+
+def move_lib_owner(src, repo):
+    """Rewrite git links to `repo` under a former owner (MOVED_FROM) to its current owner, in every Cargo.toml and
+    Cargo.lock of the checkout, so builds never fetch from the old organization."""
+    owner, _, name = repo.partition("/")
+    pattern = re.compile(r"https://github\.com/(?:" + "|".join(map(re.escape, MOVED_FROM)) + r")/" + re.escape(name) + r"(?=[?\"#/.])")
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in (".git", "target")]
+        for f in files:
+            if f in ("Cargo.toml", "Cargo.lock"):
+                path = os.path.join(root, f)
+                text = open(path).read()
+                moved = pattern.sub(f"https://github.com/{owner}/{name}", text)
+                if moved != text:
+                    open(path, "w").write(moved)
+
+
 def lib_uses(src, libs):
     """Point this checkout's Cargo.lock at each library override's newest commit; the ones used:
     [{lib, branch, why, commit, packages}]."""
+    for lib in libs.values():
+        move_lib_owner(src, lib["branch"].partition(":")[0])
     lock_path = os.path.join(src, "Cargo.lock")
     lock = open(lock_path).read() if os.path.exists(lock_path) else ""
     uses = []

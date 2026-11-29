@@ -4,7 +4,7 @@
 Usage:
     tools/integrate.py <app> --work <scratch dir> [--branch fredapps-approved-ci-green] [--report out.md] [--push]
 
-The base is the mirror's `main` (zuujiscom/<app>), which fork sync keeps equal to storytold's newest green
+The base is the mirror's `main` (zuujis-craft/<app>), which fork sync keeps equal to storytold's newest green
 main. Nothing here ever writes to `main`: the result is one branch, rebuilt from scratch on every run and
 force-pushed only when --push is given.
 
@@ -23,7 +23,7 @@ The merged commits are the PR heads FredApps approved, byte for byte. This scrip
 import argparse, json, os, re, subprocess, sys, tempfile, time
 
 UPSTREAM = "storytold"
-MIRROR = "zuujiscom"
+MIRROR = "zuujis-craft"
 REVIEWER = "FredApps"
 
 # Paths where a change runs at build time, in CI or on a developer's machine, or changes what is fetched.

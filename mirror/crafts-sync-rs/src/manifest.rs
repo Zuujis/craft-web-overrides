@@ -50,9 +50,17 @@ pub fn is_plain_app(a: &str) -> bool {
     !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// Where override zips may come from: the project's own releases and nowhere else. The repo moved from zuujiscom to
+/// zuujis-craft (2026-11-29); the old prefix stays trusted until every manifest names the new one and the old repo
+/// is deleted.
+pub const TRUSTED_OVERRIDE_PREFIXES: [&str; 2] = [
+    "https://github.com/zuujis-craft/craft-web-overrides/releases/download/",
+    "https://github.com/zuujiscom/craft-web-overrides/releases/download/",
+];
+
 /// Override zips come from the project's own releases and nowhere else.
 pub fn is_trusted_override_url(u: &str) -> bool {
-    u.starts_with("https://github.com/zuujiscom/craft-web-overrides/releases/download/")
+    TRUSTED_OVERRIDE_PREFIXES.iter().any(|p| u.starts_with(p))
 }
 
 /// `${v%-z*}`: the version shown on the page, without the patch id.
@@ -118,7 +126,10 @@ mod tests {
 
     #[test]
     fn urls_and_apps() {
+        assert!(is_trusted_override_url("https://github.com/zuujis-craft/craft-web-overrides/releases/download/a/b.zip"));
         assert!(is_trusted_override_url("https://github.com/zuujiscom/craft-web-overrides/releases/download/a/b.zip"));
+        assert!(!is_trusted_override_url("https://github.com/zuujis-craft/other/releases/download/a/b.zip"));
+        assert!(!is_trusted_override_url("http://github.com/zuujis-craft/craft-web-overrides/releases/download/a"));
         assert!(!is_trusted_override_url("http://github.com/zuujiscom/craft-web-overrides/releases/download/a"));
         assert!(!is_trusted_override_url("https://evil.example/zuujiscom/craft-web-overrides/releases/download/"));
         assert!(is_plain_app("photocraft") && !is_plain_app("../x") && !is_plain_app(""));

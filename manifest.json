@@ -4,23 +4,23 @@
     "id": "af08d798",
     "patches": [
       {
-        "patch": "zuujiscom/cadcraft:fix/web-recovery-0.19",
+        "patch": "zuujis-craft/cadcraft:fix/web-recovery-0.19",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved drawings are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash in Drawing Recovery; also, a restored profile no longer makes the new empty drawing look unsaved"
       },
       {
-        "patch": "zuujiscom/cadcraft:fix/web-dwg-0.20",
+        "patch": "zuujis-craft/cadcraft:fix/web-dwg-0.20",
         "why": "The web build refused DWG files: DWG and DWT drawings now open and save (storytold/cadcraft#2512, ported to 0.20.1), and Save writes an opened drawing back under its own name and format"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/cadcraft-0.20.1-zaf08d798",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/cadcraft-0.20.1-zaf08d798",
     "sha256": "5dba82413a8502a3a06fbea3b611b23cf50c1c0de0e90cb8355b1198a93011c9",
     "source": "38c79845056f4a7fd9ca8fbf24af901c872f8894",
     "upstream_tag": "v0.20.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/cadcraft-0.20.1-zaf08d798/cadcraft-web-0.20.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/cadcraft-0.20.1-zaf08d798/cadcraft-web-0.20.1.zip",
     "version": "0.20.1"
   },
   "deckcraft": {
@@ -28,19 +28,19 @@
     "id": "6f650153",
     "patches": [
       {
-        "patch": "zuujiscom/deckcraft:fix/web-recovery-0.17",
+        "patch": "zuujis-craft/deckcraft:fix/web-recovery-0.17",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/deckcraft-0.18.1-z6f650153",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/deckcraft-0.18.1-z6f650153",
     "sha256": "ccd5d68221c59b7b90a29a3391d6f7f9ae21063d12a9e27919e15a5eb102fe48",
     "source": "f3e13dfbc2778ab38a6618a2134b99526906ec1c",
     "upstream_tag": "v0.18.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/deckcraft-0.18.1-z6f650153/deckcraft-web-0.18.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/deckcraft-0.18.1-z6f650153/deckcraft-web-0.18.1.zip",
     "version": "0.18.1"
   },
   "designcraft": {
@@ -48,19 +48,19 @@
     "id": "852b4416",
     "patches": [
       {
-        "patch": "zuujiscom/designcraft:fix/web-recovery-0.16",
+        "patch": "zuujis-craft/designcraft:fix/web-recovery-0.16",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/designcraft-0.20.1-z852b4416",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.20.1-z852b4416",
     "sha256": "cb3411d4021965f734ea3613b6e0999a8a21ee56252a589b0d861465e12d2670",
     "source": "94d7aa69074d8fbb75b7fc6db27dcf6f028353d9",
     "upstream_tag": "v0.20.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/designcraft-0.20.1-z852b4416/designcraft-web-0.20.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/designcraft-0.20.1-z852b4416/designcraft-web-0.20.1.zip",
     "version": "0.20.1"
   },
   "filmcraft": {
@@ -68,15 +68,15 @@
     "id": "c2317071",
     "patches": [
       {
-        "patch": "zuujiscom/filmcraft:fix/opfs-write-webkit",
+        "patch": "zuujis-craft/filmcraft:fix/opfs-write-webkit",
         "why": "Safari writes the whole wasm heap to OPFS when given a view into it, so crash-recovery snapshots and meta were 15 MB of garbage and nothing was recovered; the bytes are copied first"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/filmcraft-0.20.1-zc2317071",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/filmcraft-0.20.1-zc2317071",
     "sha256": "4d0d72c22264a09d4fe13d536211003e230e5496864d38ff42d4c7d229c3aaa3",
     "source": "bafe2ab3170ccf830311f7e51a10c7516b701ac9",
     "upstream_tag": "v0.20.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/filmcraft-0.20.1-zc2317071/filmcraft-web-0.20.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/filmcraft-0.20.1-zc2317071/filmcraft-web-0.20.1.zip",
     "version": "0.20.1"
   },
   "gridcraft": {
@@ -84,19 +84,19 @@
     "id": "80c42db7",
     "patches": [
       {
-        "patch": "zuujiscom/gridcraft:fix/web-recovery-0.18",
+        "patch": "zuujis-craft/gridcraft:fix/web-recovery-0.18",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved workbooks are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/gridcraft-0.19.1-z80c42db7",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.19.1-z80c42db7",
     "sha256": "5fd081a305c028fe92f1c34730a457e254943a8c1907da4534f5d72bdddd0d89",
     "source": "b0093d3c9119b91a0c7a36080ca4d93a36edcb5d",
     "upstream_tag": "v0.19.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/gridcraft-0.19.1-z80c42db7/gridcraft-web-0.19.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/gridcraft-0.19.1-z80c42db7/gridcraft-web-0.19.1.zip",
     "version": "0.19.1"
   },
   "pdfcraft": {
@@ -104,19 +104,19 @@
     "id": "b60407e8",
     "patches": [
       {
-        "patch": "zuujiscom/pdfcraft:fix/web-recovery-0.20",
+        "patch": "zuujis-craft/pdfcraft:fix/web-recovery-0.20",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash; the recovery dialog no longer panics (it used std::time on wasm)"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/pdfcraft-0.21.1-zb60407e8",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.21.1-zb60407e8",
     "sha256": "01ee75fb472424bea789f13249704bad2843701c33301076c9dcdfcaba6579c7",
     "source": "1a95747ed7a6b5477b2db78db0bcfaec41af9a87",
     "upstream_tag": "v0.21.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/pdfcraft-0.21.1-zb60407e8/pdfcraft-web-0.21.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/pdfcraft-0.21.1-zb60407e8/pdfcraft-web-0.21.1.zip",
     "version": "0.21.1"
   },
   "photocraft": {
@@ -128,19 +128,19 @@
         "why": "Since 0.17.0 the web zip ships wasm-bindgen's snippets only at the top, but app/photocraft-web.js imports ./snippets/\u2026 next to itself: inline0.js 404s and the app hangs on \"Loading PhotoCraft\u2026\" (storytold/photocraft#10491, #10017)"
       },
       {
-        "patch": "zuujiscom/photocraft:fix/web-crash-recovery-0.18",
+        "patch": "zuujis-craft/photocraft:fix/web-crash-recovery-0.18",
         "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/photocraft-0.23.1-z9cb81798",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.23.1-z9cb81798",
     "sha256": "5eaeb0d46c622b1b74895acc2be341a0cd12647c3da5c5330747fcb6b54e2f29",
     "source": "9932bbc76cf31bd4427ee49873abd845a02b9ba7",
     "upstream_tag": "v0.23.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/photocraft-0.23.1-z9cb81798/photocraft-web-0.23.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/photocraft-0.23.1-z9cb81798/photocraft-web-0.23.1.zip",
     "version": "0.23.1"
   },
   "wordcraft": {
@@ -148,19 +148,19 @@
     "id": "a940e45b",
     "patches": [
       {
-        "patch": "zuujiscom/wordcraft:fix/web-recovery-0.17",
+        "patch": "zuujis-craft/wordcraft:fix/web-recovery-0.17",
         "why": "The web build had no crash recovery: edits were lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and reopened after a reload or crash"
       },
       {
-        "patch": "zuujiscom/craft-libs:web-recovery@fd0185e934",
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujiscom/craft-web-overrides/releases/tag/wordcraft-0.18.1-za940e45b",
+    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/wordcraft-0.18.1-za940e45b",
     "sha256": "f1e5838470b194fbc47395ab2e74b00a491f002f1965ea27b92e468bfe2fdf1d",
     "source": "27276a6d0332e3da8cb0a62ff3ea8f37f4dcdc5d",
     "upstream_tag": "v0.18.1",
-    "url": "https://github.com/zuujiscom/craft-web-overrides/releases/download/wordcraft-0.18.1-za940e45b/wordcraft-web-0.18.1.zip",
+    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/wordcraft-0.18.1-za940e45b/wordcraft-web-0.18.1.zip",
     "version": "0.18.1"
   }
 }

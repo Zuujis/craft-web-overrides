@@ -50,7 +50,7 @@ fn sha(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-const OV_BASE: &str = "https://github.com/zuujiscom/craft-web-overrides/releases/download";
+const OV_BASE: &str = "https://github.com/zuujis-craft/craft-web-overrides/releases/download";
 
 fn scratch(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("crafts-sync-test-{}-{name}", std::process::id()));

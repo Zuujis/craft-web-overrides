@@ -11,8 +11,8 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    ones between storytold's `main` and the patch head. `why` says what it fixes.
 
    Under `libs` are **library overrides**: a branch of a shared library (our
-   [craft-libs](https://github.com/zuujiscom/craft-libs) fork) that app patches depend on with
-   `git = "https://github.com/zuujiscom/craft-libs", branch = "…"`. Every build moves those dependencies to the
+   [craft-libs](https://github.com/zuujis-craft/craft-libs) fork) that app patches depend on with
+   `git = "https://github.com/zuujis-craft/craft-libs", branch = "…"`. Every build moves those dependencies to the
    branch's newest commit, and that commit is part of the build id, so a fix in the library rebuilds every app
    that uses it. Code several apps need (the web builds' crash-recovery autosave, `craft-web-recovery`) lives
    there once; each app's patch only hooks it up.
@@ -34,7 +34,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 ## Adding a fix
 
 Add the PR or branch to the app's `patches` in `overrides.json` and push. For a fix of our own, push a branch
-to the app's fork (`zuujiscom/<app>`), based on storytold's `main` so it can also go upstream as a PR, and list
+to the app's fork (`zuujis-craft/<app>`), based on storytold's `main` so it can also go upstream as a PR, and list
 it as a `branch` patch.
 
 To try a patch set locally: `tools/prepare.py <app> --src /tmp/<app> --out /tmp/result --manifest /dev/null`.

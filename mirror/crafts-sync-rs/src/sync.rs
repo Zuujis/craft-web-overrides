@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_APPS: &str = "photocraft filmcraft lightcraft vectorcraft pdfcraft effectcraft designcraft wordcraft gridcraft deckcraft cadcraft soundcraft";
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/zuujiscom/craft-web-overrides/main/manifest.json";
+    "https://raw.githubusercontent.com/zuujis-craft/craft-web-overrides/main/manifest.json";
 const OWNER: &str = "storytold";
 /// Not in the bash version: bounds on what one release may make us write.
 const MAX_ZIP: u64 = 2 << 30;

@@ -4,14 +4,14 @@
 # Uses the github.com release redirect (not the API) so there is no rate limit to hit.
 # An app listed in craft-web-overrides' manifest.json is served from that repo's patched build instead
 # (checked against the manifest's sha256); the last manifest read is kept, so a failed fetch changes nothing.
-# Source: https://github.com/zuujiscom/craft-web-overrides (mirror/).
+# Source: https://github.com/zuujis-craft/craft-web-overrides (mirror/).
 set -u
 ROOT=${CRAFTS_ROOT:-/srv/crafts}
 OWNER=storytold
 KEEP=3
 APPS="photocraft filmcraft lightcraft vectorcraft pdfcraft effectcraft designcraft wordcraft gridcraft deckcraft cadcraft soundcraft"
 [ -n "${CRAFTS_APPS:-}" ] && APPS=$CRAFTS_APPS
-MANIFEST_URL=${CRAFTS_MANIFEST_URL:-https://raw.githubusercontent.com/zuujiscom/craft-web-overrides/main/manifest.json}
+MANIFEST_URL=${CRAFTS_MANIFEST_URL:-https://raw.githubusercontent.com/zuujis-craft/craft-web-overrides/main/manifest.json}
 
 mkdir -p "$ROOT/apps" "$ROOT/www" "$ROOT/tmp"
 exec 9>"$ROOT/.lock"
@@ -222,7 +222,7 @@ HTML
   cat <<'HTML'
 </ul><footer>Unofficial web hosting of the open-source builds from <a href="https://github.com/storytold">github.com/storytold</a>
 (MIT or Apache-2.0), updated automatically when a new release is published. Apps marked "patched" carry fixes
-that aren't in a storytold release yet: <a href="https://github.com/zuujiscom/craft-web-overrides">craft-web-overrides</a>.</footer>
+that aren't in a storytold release yet: <a href="https://github.com/zuujis-craft/craft-web-overrides">craft-web-overrides</a>.</footer>
 </main></body></html>
 HTML
 } > "$ROOT/www/.index.new" && mv -f "$ROOT/www/.index.new" "$ROOT/www/index.html"
