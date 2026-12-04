@@ -18,6 +18,8 @@ What a run does, in order:
    require `index.html`, drop Rust build junk (`.fingerprint build deps incremental`), write `.gz` (level 9) for
    wasm/js/html/css/otf/ttf/json/svg, move into `versions/<ver>`, touch `.complete`, switch the link atomically
    (new link + rename), keep the newest 3 versions.
+   Inline scripts in each served `index.html` then move into `inline-<hash>.js` files beside it (new releases and
+   folders already there), so the site can refuse inline scripts.
 4. Writes `.br` (quality 11) beside every wasm/js/otf/ttf under `apps/` that has none.
 5. Fetches each app's icon into `www/icons/<app>.png` when the old one is over a day old (PNG magic checked).
 6. Regenerates `www/index.html` (written to `.index.new`, then renamed).

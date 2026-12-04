@@ -305,3 +305,32 @@ fn unpack_normalises_permissions_and_refuses_links() {
     fs::remove_dir_all(&root).unwrap();
     let _ = util::iso(0);
 }
+
+#[test]
+fn inline_scripts_move_into_files() {
+    let dir = scratch("inline");
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = "<!-- <script>no()</script> --><script type=\"module\">\nimport './a.js';\n</script>\n\
+<script src=\"x.js\"></script><script type=\"application/json\">{}</script><SCRIPT>go('é')</SCRIPT>";
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    std::fs::write(dir.join("index.html.br"), "old").unwrap();
+    assert!(crafts_sync::sync::externalize_scripts(&dir).unwrap());
+    let out = std::fs::read_to_string(dir.join("index.html")).unwrap();
+    assert!(out.starts_with("<!-- <script>no()</script> --><script type=\"module\" src=\"./inline-"), "{out}");
+    assert!(
+        out.contains("<script src=\"x.js\"></script><script type=\"application/json\">{}</script><SCRIPT src="),
+        "{out}"
+    );
+    assert!(!out.contains("import") && !out.contains("go("), "{out}");
+    let mut bodies: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "js"))
+        .map(|e| std::fs::read_to_string(e.path()).unwrap())
+        .collect();
+    bodies.sort();
+    assert_eq!(bodies, ["\nimport './a.js';\n", "go('é')"]);
+    assert!(!dir.join("index.html.br").exists());
+    assert!(dir.join("index.html.gz").exists());
+    assert!(!crafts_sync::sync::externalize_scripts(&dir).unwrap());
+}

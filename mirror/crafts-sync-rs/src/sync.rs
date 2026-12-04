@@ -80,6 +80,7 @@ pub fn run(cfg: &Config, http: &dyn Http, now: u64, log: &dyn Fn(&str)) -> R<()>
         }
     }
 
+    externalize_pass(root, log);
     brotli_pass(root, log);
     icons(cfg, http, now, log);
     if let Err(e) = write_page(cfg, &overrides) {
@@ -171,6 +172,7 @@ fn sync_app(cfg: &Config, http: &dyn Http, app: &str, over: Option<&Override>, l
     for junk in [".fingerprint", "build", "deps", "incremental"] {
         remove_any(&inner.join(junk));
     }
+    externalize_scripts(&inner)?;
     gzip_all(&inner);
     fs::create_dir_all(root.join("apps").join(app).join("versions"))?;
     remove_any(&dest);
@@ -276,6 +278,96 @@ fn with_suffix(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
     o.into()
+}
+
+/// The site's policy allows no inline scripts, and the apps' pages have them (Trunk's loader among them): each one
+/// moves into a file beside index.html, named by its content, and is loaded from where it stood. Returns whether the
+/// page changed. A page already done has none left.
+pub fn externalize_scripts(dir: &Path) -> R<bool> {
+    let page = dir.join("index.html");
+    let html = fs::read_to_string(&page)?;
+    let (new, files) = split_inline_scripts(&html);
+    if files.is_empty() {
+        return Ok(false);
+    }
+    // the scripts first, then the page that asks for them, each whole
+    for (name, body) in files.iter().map(|(n, b)| (n.as_str(), b.as_str())).chain([("index.html", new.as_str())]) {
+        let tmp = dir.join(format!(".{name}.new"));
+        fs::write(&tmp, body)?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+        fs::rename(&tmp, dir.join(name))?;
+    }
+    // the compressed copies still hold the old page
+    for s in [".gz", ".br"] {
+        remove_any(&with_suffix(&page, s));
+    }
+    gzip_all(dir);
+    Ok(true)
+}
+
+/// The page with its inline scripts replaced by `src` tags, and the files those ask for. Comments and data blocks
+/// (JSON and the like, which never run) stay as they are.
+fn split_inline_scripts(html: &str) -> (String, Vec<(String, String)>) {
+    use sha2::{Digest, Sha256};
+    // same byte positions as `html`
+    let low = html.to_ascii_lowercase();
+    let (mut out, mut files) = (String::new(), Vec::new());
+    let (mut done, mut at) = (0, 0);
+    while let Some(i) = low[at..].find('<').map(|i| at + i) {
+        if low[i..].starts_with("<!--") {
+            let Some(end) = low[i + 4..].find("-->") else { break };
+            at = i + 4 + end + 3;
+            continue;
+        }
+        let tag =
+            low[i..].starts_with("<script") && low[i + 7..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace());
+        if !tag {
+            at = i + 1;
+            continue;
+        }
+        let Some(open) = low[i..].find('>').map(|n| i + n) else { break };
+        let Some(close) = low[open..].find("</script").map(|n| open + n) else { break };
+        at = close;
+        let attrs = &low[i + 7..open];
+        let kind = attrs
+            .split_once("type=")
+            .map(|(_, v)| v.trim_start_matches(['"', '\'']).split(['"', '\'', ' ']).next().unwrap_or_default());
+        let runs = matches!(kind, None | Some("" | "module" | "text/javascript"));
+        let has_src = attrs.split_ascii_whitespace().any(|a| a.starts_with("src="));
+        let body = &html[open + 1..close];
+        if !runs || has_src || body.trim().is_empty() {
+            continue;
+        }
+        let hash: String = Sha256::digest(body.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let name = format!("inline-{hash}.js");
+        out.push_str(&html[done..open]);
+        out.push_str(&format!(" src=\"./{name}\">"));
+        done = close;
+        if !files.iter().any(|(n, _)| *n == name) {
+            files.push((name, body.to_owned()));
+        }
+    }
+    out.push_str(&html[done..]);
+    (out, files)
+}
+
+/// Releases unpacked before pages were rewritten (and any left half done).
+fn externalize_pass(root: &Path, log: &dyn Fn(&str)) {
+    let apps = root.join("apps");
+    for app in fs::read_dir(&apps).into_iter().flatten().flatten() {
+        for v in fs::read_dir(app.path().join("versions")).into_iter().flatten().flatten() {
+            let dir = v.path();
+            if !dir.join(".complete").is_file() {
+                continue;
+            }
+            let shown = dir.strip_prefix(&apps).unwrap_or(&dir).display().to_string();
+            match externalize_scripts(&dir) {
+                Ok(true) => log(&format!("{shown}: moved inline scripts into files")),
+                Ok(false) => {}
+                Err(e) => log(&format!("{shown}: could not move inline scripts: {e}")),
+            }
+        }
+    }
 }
 
 /// gzip -9 -n copies of text and wasm files, kept beside the originals (existing .gz are left alone).
