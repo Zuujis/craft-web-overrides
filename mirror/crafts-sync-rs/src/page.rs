@@ -2,6 +2,21 @@
 use crate::manifest::{Override, display_version};
 
 const HEAD: &str = include_str!("head.html");
+
+pub const ROBOTS: &str = "User-agent: *\nAllow: /\nSitemap: https://craft.zuujis.com/sitemap.xml\n";
+
+/// The landing page and every app being served.
+pub fn sitemap(served: &[Served]) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n\
+         <url><loc>https://craft.zuujis.com/</loc></url>\n",
+    );
+    for s in served {
+        out.push_str(&format!("<url><loc>https://craft.zuujis.com/{}/</loc></url>\n", s.app));
+    }
+    out.push_str("</urlset>\n");
+    out
+}
 const TAIL: &str = include_str!("tail.html");
 
 pub struct Info {
@@ -172,7 +187,7 @@ mod tests {
     #[test]
     fn plain_card_with_icon() {
         let p = render(&[Served { app: "deckcraft", version: "0.14.1", over: None, icon_mtime: Some(1_700_000_000) }]);
-        let li = p.lines().find(|l| l.starts_with("<li")).unwrap();
+        let li = p.lines().find(|l| l.starts_with("<li ")).unwrap();
         assert_eq!(
             li,
             "<li class=\"a-deckcraft\"><div class=\"h\"><img class=\"i\" src=\"/icons/deckcraft.png?v=1700000000\" alt=\"\" width=\"52\" height=\"52\"><div><h2><a href=\"/deckcraft/\">DeckCraft</a></h2><span class=\"k\">Presentations</span></div></div><p class=\"d\">Themes, layouts, shapes, pictures, tables, charts, transitions and animations. Opens and saves .pptx and presents full screen.</p><p class=\"r\"></p><div class=\"f\"><span>v0.14.1</span><span class=\"go\" aria-hidden=\"true\">Open &rarr;</span></div></li>"
@@ -183,7 +198,7 @@ mod tests {
     fn patched_card_with_tile_and_autosave() {
         let o = ov("0.11.1-zb4b5734d");
         let p = render(&[Served { app: "photocraft", version: "0.11.1-zb4b5734d", over: Some(&o), icon_mtime: None }]);
-        let li = p.lines().find(|l| l.starts_with("<li")).unwrap();
+        let li = p.lines().find(|l| l.starts_with("<li ")).unwrap();
         assert!(li.contains("<span class=\"i\" aria-hidden=\"true\">Ph</span>"));
         assert!(li.contains("<p class=\"r ok\">&#10003; Autosave: recovers unsaved work</p>"));
         assert!(li.contains("<span>v0.11.1</span><em title=\"Carries fixes not in a storytold release yet\">patched</em><a class=\"w\" href=\"https://r/tag\">What&#39;s patched</a><span class=\"go\""));

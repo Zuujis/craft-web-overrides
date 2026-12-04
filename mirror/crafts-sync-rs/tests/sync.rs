@@ -133,6 +133,9 @@ fn full_pass_official_and_override() {
     assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
     assert!(root.join("overrides.json").is_file());
     let page = fs::read_to_string(root.join("www/index.html")).unwrap();
+    let map = fs::read_to_string(root.join("www/sitemap.xml")).unwrap();
+    assert!(map.contains("<loc>https://craft.zuujis.com/cadcraft/</loc>"), "{map}");
+    assert!(fs::read_to_string(root.join("www/robots.txt")).unwrap().contains("/sitemap.xml"));
     assert!(page.contains("<img class=\"i\" src=\"/icons/deckcraft.png?v="));
     assert!(page.contains("<span class=\"i\" aria-hidden=\"true\">Cd</span>"));
     assert!(page.contains("<span>v0.16.0</span><em title=") && page.contains("href=\"https://rel/cad\""));

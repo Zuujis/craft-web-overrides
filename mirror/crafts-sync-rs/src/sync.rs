@@ -409,9 +409,16 @@ fn write_page(cfg: &Config, overrides: &BTreeMap<String, Override>) -> R<()> {
         .iter()
         .map(|(app, v, icon_mtime)| Served { app, version: v, over: overrides.get(*app), icon_mtime: *icon_mtime })
         .collect();
-    let new = www.join(".index.new");
-    fs::write(&new, page::render(&served))?;
+    put(&www, "sitemap.xml", &page::sitemap(&served))?;
+    put(&www, "robots.txt", page::ROBOTS)?;
+    put(&www, "index.html", &page::render(&served))
+}
+
+/// Writes `www/<name>` whole: a reader gets the old file or the new one.
+fn put(www: &Path, name: &str, text: &str) -> R<()> {
+    let new = www.join(format!(".{name}.new"));
+    fs::write(&new, text)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o644))?;
-    fs::rename(&new, www.join("index.html"))?;
+    fs::rename(&new, www.join(name))?;
     Ok(())
 }
