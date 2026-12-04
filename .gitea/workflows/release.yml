@@ -1,0 +1,128 @@
+# Tests and builds crafts-sync (mirror/crafts-sync-rs) for x86_64 and aarch64, each on its own architecture,
+# and keeps the binaries and their .sha256 files in a release of this repository tagged crafts-sync-<commit>.
+# The release stays a draft until both architectures are there and their checksums match.
+# Start it by pushing the commit to the `release` branch. Nothing here installs anything.
+# Having this folder also makes Gitea ignore .github/workflows.
+#
+# Plain shell steps only: no `uses:` actions.
+name: release
+
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch }}-host
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      ARCH: ${{ matrix.arch }}
+    steps:
+      # Nothing an earlier job could have written is used: no cargo cache, no compiler cache, an empty HOME.
+      - name: Fresh cargo home
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "$ARCH" ] || { echo "this runner is $(uname -m), not $ARCH" >&2; exit 1; }
+          job=$(mktemp -d)
+          mkdir "$job/home" "$job/cargo"
+          { echo "JOB_TMP=$job"; echo "HOME=$job/home"; echo "CARGO_HOME=$job/cargo"; } >>"$GITHUB_ENV"
+
+      - name: Checkout
+        env:
+          TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          url=${GITHUB_SERVER_URL%/}
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git init -q .
+          git fetch -q --depth 1 "$url/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%h %s'
+
+      - name: Test
+        working-directory: mirror/crafts-sync-rs
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          cargo test --release --locked --offline
+
+      - name: cargo deny and audit
+        if: matrix.arch == 'x86_64'
+        working-directory: mirror/crafts-sync-rs
+        run: |
+          set -euo pipefail
+          cargo deny --locked check
+          cargo audit
+
+      - name: Build
+        working-directory: mirror/crafts-sync-rs
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --offline
+          mkdir "$JOB_TMP/out"
+          cp target/release/crafts-sync "$JOB_TMP/out/crafts-sync-$ARCH"
+          cd "$JOB_TMP/out"
+          sha256sum "crafts-sync-$ARCH" | tee "crafts-sync-$ARCH.sha256"
+
+      - name: Keep it in the release
+        env:
+          TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          url=${GITHUB_SERVER_URL%/}
+          api=$url/api/v1/repos/$GITHUB_REPOSITORY
+          call() { printf 'header = "Authorization: token %s"\n' "$TOKEN" | curl -sS --fail-with-body --retry 3 -K - "$@"; }
+          tag=crafts-sync-${GITHUB_SHA:0:10}
+          release_id() {
+            call "$api/releases?limit=50" |
+              python3 -I -c 'import json, sys; print(next((r["id"] for r in json.load(sys.stdin) if r["tag_name"] == sys.argv[1]), ""))' "$tag"
+          }
+          id=$(release_id)
+          if [ -z "$id" ]; then
+            # The other architecture's job may make it first.
+            call -X POST -H 'Content-Type: application/json' "$api/releases" -o /dev/null \
+              -d "{\"tag_name\":\"$tag\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"$tag\",\"draft\":true,\"body\":\"Built from $GITHUB_SHA by run $GITHUB_RUN_ID.\"}" || true
+            id=$(release_id)
+          fi
+          [ -n "$id" ] || { echo "could not make the release $tag" >&2; exit 1; }
+          assets() {
+            call "$api/releases/$id/assets" |
+              python3 -I -c 'import json, sys
+          for a in json.load(sys.stdin): print(a["id"], a["name"], a["uuid"])'
+          }
+          for path in "$JOB_TMP/out/crafts-sync-$ARCH" "$JOB_TMP/out/crafts-sync-$ARCH.sha256"; do
+            name=$(basename "$path")
+            for old in $(assets | awk -v name="$name" '$2 == name {print $1}'); do
+              call -X DELETE "$api/releases/$id/assets/$old"
+            done
+            call -X POST "$api/releases/$id/assets?name=$name" -F "attachment=@$path" -o /dev/null
+            echo "uploaded $name"
+          done
+
+          list=$(assets)
+          for arch in x86_64 aarch64; do
+            for name in "crafts-sync-$arch" "crafts-sync-$arch.sha256"; do
+              awk -v name="$name" '$2 == name {found = 1} END {exit !found}' <<<"$list" ||
+                { echo "draft $tag: waiting for $name"; exit 0; }
+            done
+          done
+          mkdir "$JOB_TMP/check"
+          cd "$JOB_TMP/check"
+          while read -r _ name uuid; do
+            call -L -o "$name" "$url/attachments/$uuid"
+          done <<<"$list"
+          sha256sum --check --strict ./*.sha256
+          call -X PATCH -H 'Content-Type: application/json' "$api/releases/$id" -d '{"draft":false}' -o /dev/null
+          echo "release $tag is complete"
+
+      - name: Clean up
+        if: always()
+        run: rm -rf "${JOB_TMP:?}"
