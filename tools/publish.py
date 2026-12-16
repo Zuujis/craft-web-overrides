@@ -7,13 +7,18 @@ For an app built in this run: a release `<app>-<version>-z<id>` with the zip, an
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
 the mirror goes back to storytold's own zip. So does an app whose prepare or build failed: the newest release
 as storytold shipped it beats an old patched build.
-Needs gh with GH_TOKEN (contents: write) and GITHUB_REPOSITORY.
+A manifest entry still pointing at a GitHub release is copied to a release here (checked against its sha256).
+Needs GITEA_TOKEN (write access to this repository), GITHUB_SERVER_URL and GITHUB_REPOSITORY.
 """
-import datetime, glob, hashlib, json, os, re, subprocess, sys
+import datetime, glob, hashlib, json, os, re, sys, tempfile, urllib.error, urllib.parse, urllib.request, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO = os.environ.get("GITHUB_REPOSITORY", "zuujis-craft/craft-web-overrides")
+# The address the mirror and readers use. The job talks to Gitea at GITHUB_SERVER_URL.
+PUBLIC = "https://gitea.zuujis.com"
+# Releases made before the move; copied here the next time they are published.
+OLD = "https://github.com/zuujis-craft/craft-web-overrides/releases/"
 # Same as prepare.py's; the version and id end up in a release name and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 ID = re.compile(r"[0-9a-f]{8}")
@@ -25,6 +30,70 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def gitea(method, path, body=None, content_type="application/json"):
+    """One API call on this repository; None for a 404."""
+    req = urllib.request.Request(f"{os.environ['GITHUB_SERVER_URL'].rstrip('/')}/api/v1/repos/{REPO}{path}", data=body, method=method)
+    req.add_header("Authorization", f"token {os.environ['GITEA_TOKEN']}")
+    if body is not None:
+        req.add_header("Content-Type", content_type)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        sys.exit(f"{method} {path}: {e.code} {e.read()[:300]!r}")
+    return json.loads(data) if data else {}
+
+
+def release(tag, zip_path, title, body):
+    """Puts the zip in the release `tag`, which stays a draft until it is there; (download URL, release page URL)."""
+    name = os.path.basename(zip_path)
+    found = gitea("GET", f"/releases/tags/{urllib.parse.quote(tag)}") or \
+        next((x for x in gitea("GET", "/releases?draft=true&limit=50") if x["tag_name"] == tag), None)
+    if not found:
+        found = gitea("POST", "/releases", json.dumps({"tag_name": tag, "target_commitish": os.environ.get("GITHUB_SHA", "main"),
+                                                        "name": title, "body": body, "draft": True}).encode())
+    for old in gitea("GET", f"/releases/{found['id']}/assets"):
+        if old["name"] == name:
+            gitea("DELETE", f"/releases/{found['id']}/assets/{old['id']}")
+    edge = uuid.uuid4().hex
+    head = f'--{edge}\r\nContent-Disposition: form-data; name="attachment"; filename="{name}"\r\nContent-Type: application/zip\r\n\r\n'
+    with open(zip_path, "rb") as f:
+        data = head.encode() + f.read() + f"\r\n--{edge}--\r\n".encode()
+    asset = gitea("POST", f"/releases/{found['id']}/assets?name={urllib.parse.quote(name)}", data, f"multipart/form-data; boundary={edge}")
+    if asset["size"] != os.path.getsize(zip_path):
+        sys.exit(f"{tag}: uploaded {asset['size']} bytes of {os.path.getsize(zip_path)}")
+    gitea("PATCH", f"/releases/{found['id']}", json.dumps({"draft": False}).encode())
+    return f"{PUBLIC}/{REPO}/releases/download/{tag}/{name}", f"{PUBLIC}/{REPO}/releases/tag/{tag}"
+
+
+def copy_old(app, entry):
+    """Moves a manifest entry's zip from its GitHub release to a release here. A failure leaves it for the next run."""
+    if not entry["url"].startswith(OLD):
+        return
+    tag, name = entry["url"].rsplit("/", 2)[1:]
+    if not (tag.startswith(f"{app}-") and re.fullmatch(r"[0-9A-Za-z.+_-]+", tag) and re.fullmatch(rf"{app}-web-[0-9A-Za-z.+_-]+\.zip", name)):
+        print(f"{app}: not copying {entry['url']}: unexpected name")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, name)
+        try:
+            with urllib.request.urlopen(entry["url"], timeout=300) as r, open(path, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+        except OSError as e:
+            print(f"{app}: could not download {entry['url']}: {e}")
+            return
+        if sha256(path) != entry["sha256"]:
+            print(f"{app}: {entry['url']} doesn't match its sha256; not copying")
+            return
+        body = "\n".join([f"{app} {entry['version']} (storytold {entry['upstream_tag']}) with these patches:", ""]
+                         + [f"- {p['patch']}: {p['why']}" for p in entry["patches"]])
+        entry["url"], entry["release"] = release(tag, path, f"{app} {entry['version']} + patches", body)
+        print(f"{app}: copied {tag}")
 
 
 def notes(r):
@@ -76,7 +145,7 @@ def main():
             status.append((app, f"storytold {r['tag']} as released: " + "; ".join(f"{d['patch']} {d['reason']}" for d in r["dropped"])))
             continue
         if not r["build"]:
-            status.append((app, f"unchanged: {manifest[app]['dir']}"))
+            status.append((app, f"unchanged: {manifest[app]['dir']}" if app in manifest else "waiting for the next run"))
             continue
         zips = glob.glob(os.path.join(src, f"{app}-web-*.zip"))
         if len(zips) != 1:
@@ -84,13 +153,11 @@ def main():
             status.append((app, f"failed: build gave {len(zips)} zips; serving storytold's release"))
             continue
         tag = f"{app}-{r['version']}-z{r['id']}"
-        name = os.path.basename(zips[0])
-        subprocess.run(["gh", "release", "create", tag, zips[0], "-R", REPO, "--title", f"{app} {r['version']} + {len(r['applied'])} patch(es)",
-                        "--notes", notes(r), "--target", os.environ.get("GITHUB_SHA", "main")], check=True)
+        url, page = release(tag, zips[0], f"{app} {r['version']} + {len(r['applied'])} patch(es)", notes(r))
         manifest[app] = {
             "dir": f"{r['version']}-z{r['id']}", "version": r["version"], "id": r["id"], "upstream_tag": r["tag"],
-            "url": f"https://github.com/{REPO}/releases/download/{tag}/{name}", "sha256": sha256(zips[0]),
-            "release": f"https://github.com/{REPO}/releases/tag/{tag}", "source": r["head"],
+            "url": url, "sha256": sha256(zips[0]),
+            "release": page, "source": r["head"],
             "patches": [{"patch": p["patch"], "why": p["why"]} for p in r["applied"]]
             + [{"patch": f"{u['branch']}@{u['commit'][:10]}", "why": u["why"]} for u in r.get("libs", [])],
         }
@@ -98,6 +165,8 @@ def main():
     for app in [a for a in manifest if a not in overrides]:
         manifest.pop(app)
         status.append((app, "removed from overrides.json: back to storytold's release"))
+    for app, entry in sorted(manifest.items()):
+        copy_old(app, entry)
     json.dump(manifest, open(path, "w"), indent=2, sort_keys=True)
     open(path, "a").write("\n")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

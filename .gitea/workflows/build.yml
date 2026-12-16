@@ -1,0 +1,121 @@
+# Builds the patched web apps listed in overrides.json and publishes them as releases of this repository, then
+# commits manifest.json and STATUS.md, which the mirror reads. Only an app whose inputs changed is built.
+#
+# The apps build one after another in one job. No new build starts after BUDGET seconds; the next run takes
+# the rest. Plain shell steps only: no `uses:` actions.
+name: Build overrides
+
+on:
+  push:
+    branches: [main]
+    paths: [overrides.json, "tools/**", .gitea/workflows/build.yml]
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if nothing changed
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-overrides
+
+jobs:
+  build:
+    runs-on: x86_64-host
+    timeout-minutes: 175
+    env:
+      CARGO_TERM_COLOR: always
+      BUDGET: "6000"
+    steps:
+      - name: Fresh homes
+        run: |
+          set -euo pipefail
+          job=$(mktemp -d)
+          mkdir "$job/home" "$job/cargo" "$job/rustup" "$job/bin" "$job/results"
+          { echo "JOB_TMP=$job"; echo "HOME=$job/home"; echo "CARGO_HOME=$job/cargo"
+            echo "RUSTUP_HOME=$job/rustup"; echo "XDG_CACHE_HOME=$job/home/.cache"; } >>"$GITHUB_ENV"
+
+      - name: Checkout
+        env:
+          TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          url=${GITHUB_SERVER_URL%/}
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git init -q "$JOB_TMP/repo"
+          git -C "$JOB_TMP/repo" fetch -q --depth 1 "$url/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$JOB_TMP/repo" checkout -q --detach FETCH_HEAD
+          git -C "$JOB_TMP/repo" log -1 --format='%h %s'
+
+      - name: Install trunk
+        run: |
+          set -euo pipefail
+          # The version and checksum storytold's install-trunk action uses.
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$JOB_TMP/trunk.tar.gz" \
+            https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  $JOB_TMP/trunk.tar.gz" | sha256sum -c -
+          tar -xz -C "$JOB_TMP/bin" -f "$JOB_TMP/trunk.tar.gz" trunk
+
+      # This step runs other people's build scripts, so it gets a clean environment with no token in it.
+      - name: Build what changed
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          cd "$JOB_TMP/repo"
+          clean() {
+            env -i PATH="$JOB_TMP/bin:$PATH" HOME="$HOME" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \
+              XDG_CACHE_HOME="$XDG_CACHE_HOME" LANG=C.UTF-8 CARGO_TERM_COLOR=always \
+              CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 \
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://gitea.zuujis.com/zuujis-craft/.insteadOf \
+              GIT_CONFIG_VALUE_0=https://github.com/zuujis-craft/ "$@"
+          }
+          force=()
+          [ "$FORCE" != true ] || force=(--force)
+          apps=$(python3 -I -c 'import json; print(" ".join(sorted(json.load(open("overrides.json"))["apps"])))')
+          : >"$JOB_TMP/failed"
+          for app in $apps; do
+            echo "== $app"
+            out=$JOB_TMP/results/result-$app
+            if ! clean python3 tools/prepare.py "$app" --src "$JOB_TMP/src" --out "$out" "${force[@]}" >"$JOB_TMP/prepared"; then
+              echo "$app" >>"$JOB_TMP/failed"
+            elif grep -qx build=true "$JOB_TMP/prepared"; then
+              if [ "$SECONDS" -ge "$BUDGET" ]; then
+                python3 -I -c 'import json, sys; p = sys.argv[1]; r = json.load(open(p)); r["build"] = False; json.dump(r, open(p, "w"))' "$out/result.json"
+                echo "$app: left for the next run"
+              elif ! clean tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
+                echo "$app" >>"$JOB_TMP/failed"
+              fi
+            fi
+            rm -rf "$JOB_TMP/src"
+          done
+
+      - name: Publish
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          cd "$JOB_TMP/repo"
+          python3 tools/publish.py "$JOB_TMP/results"
+          git add manifest.json STATUS.md
+          if git diff --cached --quiet; then exit 0; fi
+          url=${GITHUB_SERVER_URL%/}
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
+          git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit -qm "Update manifest and status"
+          git fetch -q "$url/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -c user.name=zuujiscom -c user.email=zuujis@gmail.com rebase -q FETCH_HEAD
+          git push -q "$url/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main
+
+      - name: Report failures
+        run: |
+          [ ! -s "$JOB_TMP/failed" ] || { echo "failed: $(tr '\n' ' ' <"$JOB_TMP/failed")" >&2; exit 1; }
+
+      - name: Clean up
+        if: always()
+        run: chmod -R u+w "${JOB_TMP:?}" && rm -rf "${JOB_TMP:?}"

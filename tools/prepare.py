@@ -15,11 +15,14 @@ Writes <result dir>/result.json and prints `build=true|false` for $GITHUB_OUTPUT
 - `id` hashes the release tag, the applied commits and the library commits, so the same inputs never build twice:
   `build=false` when the manifest already has that id (unless --force).
 A patch that doesn't apply fails the run; the mirror then serves storytold's release without patches.
-Needs git, and GH_TOKEN for the GitHub API (only public data is read).
+Our patch branches come from Gitea; storytold's releases and PRs from GitHub.
+Needs git. GH_TOKEN is optional, for a higher GitHub API limit (only public data is read).
 """
 import argparse, hashlib, json, os, re, subprocess, sys, urllib.request
 
 UPSTREAM = "storytold"
+# Where our forks (the `branch` patches and `libs`) live.
+FORKS = "https://gitea.zuujis.com"
 # A release version becomes a git ref, a release name here and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,7 +52,7 @@ def patch_commits(src, app, patch):
     """The patch's commits (oldest first), and a label for it."""
     if "branch" in patch:
         repo, _, branch = patch["branch"].partition(":")
-        git(src, "fetch", "-q", f"https://github.com/{repo}.git", branch)
+        git(src, "fetch", "-q", f"{FORKS}/{repo}.git", branch)
         label = patch["branch"]
     else:
         git(src, "fetch", "-q", "origin", f"pull/{patch['pr']}/head")
@@ -99,7 +102,7 @@ def lib_uses(src, libs):
                 packages.append(current)
         if not packages:
             continue
-        r = subprocess.run(["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{branch}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "ls-remote", f"{FORKS}/{repo}.git", f"refs/heads/{branch}"], capture_output=True, text=True)
         commit = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else None
         if not commit:
             sys.exit(f"library override {lib['branch']}: branch not found\n{r.stderr}")

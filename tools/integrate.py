@@ -264,7 +264,7 @@ def main():
 
     work = a.work
     if not os.path.isdir(os.path.join(work, ".git")):
-        run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"https://github.com/{MIRROR}/{a.app}.git", work])
+        run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"https://gitea.zuujis.com/{MIRROR}/{a.app}.git", work])
     run(["git", "remote", "remove", "upstream"], cwd=work, check=False)
     run(["git", "remote", "add", "upstream", f"https://github.com/{UPSTREAM}/{a.app}.git"], cwd=work)
     # PR heads can need objects only storytold has: let the partial clone fetch missing blobs from it too.
