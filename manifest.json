@@ -1,28 +1,4 @@
 {
-  "cadcraft": {
-    "dir": "0.21.0-z503ebc2d",
-    "id": "503ebc2d",
-    "patches": [
-      {
-        "patch": "zuujis-craft/cadcraft:fix/web-recovery-0.21",
-        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved drawings are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash in Drawing Recovery; a restored profile no longer makes the new empty drawing look unsaved. It also refused DWG files: DWG and DWT drawings now open and save (storytold/cadcraft#2512, the decoder from the craft-libs web-dwg override), and Save writes an opened drawing back under its own name and format"
-      },
-      {
-        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
-        "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
-      },
-      {
-        "patch": "zuujis-craft/craft-libs:web-dwg@bc0ec7b9e9",
-        "why": "craft-dwg built for wasm32, so CADCraft's web build can read and write DWG drawings"
-      }
-    ],
-    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/cadcraft-0.21.0-z503ebc2d",
-    "sha256": "07bfc81d6e42012f348dc0f050734933f050d13c12120330d3c7e28afdfce67d",
-    "source": "4e306c4cafb8ea71de924060b6d27b010fdbc89f",
-    "upstream_tag": "v0.21.0",
-    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/cadcraft-0.21.0-z503ebc2d/cadcraft-web-0.21.0.zip",
-    "version": "0.21.0"
-  },
   "deckcraft": {
     "dir": "0.20.0-zc965addc",
     "id": "c965addc",

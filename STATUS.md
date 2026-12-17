@@ -1,10 +1,10 @@
 # Status
 
-Last run 2026-12-17 05:01 UTC.
+Last run 2026-12-17 09:42 UTC.
 
 | App | Result |
 | --- | --- |
-| cadcraft | unchanged: 0.21.0-z503ebc2d |
+| cadcraft | failed: no result (see the run log); serving storytold's release |
 | deckcraft | unchanged: 0.20.0-zc965addc |
 | designcraft | unchanged: 0.22.0-z7c812ca6 |
 | effectcraft | unchanged: 0.26.0-z722f12e6 |
@@ -18,7 +18,6 @@ Last run 2026-12-17 05:01 UTC.
 
 ## Served
 
-- **cadcraft** 0.21.0-z503ebc2d ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/cadcraft-0.21.0-z503ebc2d)): zuujis-craft/cadcraft:fix/web-recovery-0.21; zuujis-craft/craft-libs:web-recovery@fd0185e934; zuujis-craft/craft-libs:web-dwg@bc0ec7b9e9
 - **deckcraft** 0.20.0-zc965addc ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/deckcraft-0.20.0-zc965addc)): zuujis-craft/deckcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **designcraft** 0.22.0-z7c812ca6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.22.0-z7c812ca6)): zuujis-craft/designcraft:fix/web-recovery-0.22; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **effectcraft** 0.26.0-z722f12e6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/effectcraft-0.26.0-z722f12e6)): zuujis-craft/effectcraft:fix/web-0.26
