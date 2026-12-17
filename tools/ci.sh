@@ -88,7 +88,7 @@ for a in first + [a for a in apps if a not in first]:
   git_auth
   # Runs never overlap (the workflow's concurrency group), so claims of other runs are left over: remove them.
   git ls-remote "$url/$GITHUB_REPOSITORY.git" 'refs/claims/*' | awk '{ print $2 }' |
-    grep -v "^refs/claims/$GITHUB_RUN_ID/" | while read -r old; do
+    { grep -v "^refs/claims/$GITHUB_RUN_ID/" || true; } | while read -r old; do
       git push -q "$url/$GITHUB_REPOSITORY.git" ":$old" 2>/dev/null || true
     done
   claim
