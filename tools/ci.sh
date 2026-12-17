@@ -2,9 +2,13 @@
 # The steps of .gitea/workflows/build.yml.
 #
 #   ci.sh check                stop at once if this runner lacks a tool, disk, memory or network
-#   ci.sh apps                 list this runner's apps in $JOB_TMP/apps, one per line
-#   ci.sh build <n>            build the n-th of them; an empty slot does nothing
-#   ci.sh publish <n> <dir>    publish the n-th of them from <dir>, a fresh checkout of main
+#   ci.sh apps                 list every app and claim this runner's first one (needs GITEA_TOKEN)
+#   ci.sh build <n>            build the app claimed for slot n; an empty slot does nothing
+#   ci.sh publish <n> <dir>    publish it from <dir>, a fresh checkout of main, then claim the next one
+#
+# Both runners take apps from one list, slowest first: whichever is free claims the next app by pushing
+# refs/claims/<run>/<app>. Gitea refuses a second push to the same ref, so no app is built twice. The
+# claimed apps go in $JOB_TMP/apps, one per line, in slot order.
 #
 # Building runs other people's build scripts, so it gets no token and a clean environment. A failed build or
 # publish is written to $JOB_TMP/failed and the step still succeeds, so the next app is built anyway.
@@ -33,24 +37,61 @@ app_at() { # <n>
   sed -n "${1}p" "$JOB_TMP/apps"
 }
 
+git_auth() { # the job token for this repository, for the git commands that follow
+  url=${GITHUB_SERVER_URL%/}
+  export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+  export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
+  export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
+}
+
+claim() { # the next app nobody has taken, into $JOB_TMP/apps; run in a checkout with git_auth done
+  if [ $(($(date +%s) - $(cat "$JOB_TMP/start"))) -ge "$BUDGET" ]; then
+    echo "past BUDGET: no more apps on this runner; the next run takes the rest"
+    return 0
+  fi
+  taken=$(git ls-remote "$url/$GITHUB_REPOSITORY.git" "refs/claims/$GITHUB_RUN_ID/*" | sed 's|.*/||') || return 0
+  tree=$(git hash-object -t tree -w --stdin </dev/null)
+  while read -r next; do
+    if grep -qxF "$next" <<<"$taken"; then
+      continue
+    fi
+    mark=$(echo "$(uname -m) $(hostname) $(date +%s%N)" |
+      git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit-tree "$tree")
+    if git push -q "$url/$GITHUB_REPOSITORY.git" "$mark:refs/claims/$GITHUB_RUN_ID/$next" 2>/dev/null; then
+      echo "$next" >>"$JOB_TMP/apps"
+      echo "claimed $next"
+      return 0
+    fi
+    echo "$next: taken by the other runner"
+  done <"$JOB_TMP/all"
+  echo "no apps left"
+}
+
 choose() {
   cd "$JOB_TMP/repo"
   date +%s >"$JOB_TMP/start"
   : >"$JOB_TMP/failed"
-  python3 -I -c 'import json, os, platform
-arm = os.environ["ARM_APPS"].split()
+  : >"$JOB_TMP/apps"
+  python3 -I -c 'import json, os
 apps = sorted(json.load(open("overrides.json"))["apps"])
-for a in apps:
-    if (a in arm) == (platform.machine() == "aarch64"):
-        print(a)' >"$JOB_TMP/apps"
+first = [a for a in os.environ.get("FIRST_APPS", "").split() if a in apps]
+for a in first + [a for a in apps if a not in first]:
+    print(a)' >"$JOB_TMP/all"
   # An app past the last slot would never be built: say so instead of staying quiet.
   slots=$(grep -c '^      - name: Build [0-9]' .gitea/workflows/build.yml)
-  count=$(wc -l <"$JOB_TMP/apps")
+  count=$(wc -l <"$JOB_TMP/all")
   if [ "$count" -gt "$slots" ]; then
-    echo "$count apps for this runner but only $slots Build steps in build.yml" >&2
+    echo "$count apps but only $slots Build steps in build.yml" >&2
     exit 1
   fi
-  echo "apps:" $(cat "$JOB_TMP/apps")
+  echo "apps:" $(cat "$JOB_TMP/all")
+  git_auth
+  # Runs never overlap (the workflow's concurrency group), so claims of other runs are left over: remove them.
+  git ls-remote "$url/$GITHUB_REPOSITORY.git" 'refs/claims/*' | awk '{ print $2 }' |
+    grep -v "^refs/claims/$GITHUB_RUN_ID/" | while read -r old; do
+      git push -q "$url/$GITHUB_REPOSITORY.git" ":$old" 2>/dev/null || true
+    done
+  claim
 }
 
 clean() {
@@ -86,14 +127,7 @@ build() { # <n>
   rm -rf "$JOB_TMP/src"
 }
 
-publish() { # <n> <dir>
-  app=$(app_at "$1")
-  [ -n "$app" ] || exit 0
-  cd "$2"
-  url=${GITHUB_SERVER_URL%/}
-  export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
-  export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
-  export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
+publish_app() { # $app, from the current directory
   # The other runner writes the same two files. If it pushed first, publish again on top of it.
   # A failure here must not stop the job, or the apps after this one would not be built.
   for attempt in 1 2 3 4 5; do
@@ -126,10 +160,19 @@ publish() { # <n> <dir>
   echo "$app (publish)" >>"$JOB_TMP/failed"
 }
 
+publish() { # <n> <dir>
+  app=$(app_at "$1")
+  [ -n "$app" ] || exit 0
+  cd "$2"
+  git_auth
+  publish_app
+  claim
+}
+
 case ${1:-} in
   check) check ;;
   apps) choose ;;
   build) build "$2" ;;
   publish) publish "$2" "$3" ;;
-  *) echo "usage: ci.sh apps | build <n> | publish <n> <dir>" >&2; exit 2 ;;
+  *) echo "usage: ci.sh check | apps | build <n> | publish <n> <dir>" >&2; exit 2 ;;
 esac
