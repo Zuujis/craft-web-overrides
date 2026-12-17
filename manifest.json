@@ -175,6 +175,26 @@
     "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/soundcraft-0.21.0-z1802ade5/soundcraft-web-0.21.0.zip",
     "version": "0.21.0"
   },
+  "vectorcraft": {
+    "dir": "0.26.0-z39ca90c3",
+    "id": "39ca90c3",
+    "patches": [
+      {
+        "patch": "zuujis-craft/vectorcraft:fix/web-recovery-0.26",
+        "why": "A crashed tab's recovery copies were only offered after three save intervals (its heartbeat still counted though its Web Lock was gone), copies lived in local storage (about 5 MB shared by every app on the site), and leaving with unsaved changes didn't ask; now offered at once, kept in IndexedDB, and leaving asks first"
+      },
+      {
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
+        "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
+      }
+    ],
+    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/vectorcraft-0.26.0-z39ca90c3",
+    "sha256": "d808f7396e5479b610141f1a0edde2561a123832d52cfc7f7277c10b6725841a",
+    "source": "5c04bf11a826fa0e985fe6f5ae48790240a087fe",
+    "upstream_tag": "v0.26.0",
+    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/vectorcraft-0.26.0-z39ca90c3/vectorcraft-web-0.26.0.zip",
+    "version": "0.26.0"
+  },
   "wordcraft": {
     "dir": "0.21.0-z8b4a2541",
     "id": "8b4a2541",
