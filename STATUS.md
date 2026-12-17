@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-17 01:58 UTC.
+Last run 2026-12-17 01:59 UTC.
 
 | App | Result |
 | --- | --- |
@@ -9,7 +9,7 @@ Last run 2026-12-17 01:58 UTC.
 | designcraft | unchanged: 0.22.0-z7c812ca6 |
 | effectcraft | unchanged: 0.26.0-z722f12e6 |
 | filmcraft | unchanged: 0.21.1-zbd60846b |
-| gridcraft | built gridcraft-0.20.0-z8f2ac177 |
+| gridcraft | unchanged: 0.20.0-z8f2ac177 |
 | pdfcraft | built pdfcraft-0.23.2-z003179aa |
 | photocraft | unchanged: 0.23.1-z9cb81798 |
 | soundcraft | failed: no result (see the run log); serving storytold's release |
