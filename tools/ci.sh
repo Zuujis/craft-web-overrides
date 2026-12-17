@@ -108,6 +108,15 @@ publish() { # <n> <dir>
     if git diff --cached --quiet; then
       return 0
     fi
+    # Nothing new to serve and no failure to clear: don't commit just the time of the run.
+    old_row=$(git show HEAD:STATUS.md | grep -F "| $app |" || true)
+    new_row=$(grep -F "| $app |" STATUS.md || true)
+    if git diff --cached --quiet -- manifest.json && [[ $new_row == "| $app | unchanged:"* ]] &&
+      [[ $old_row != *failed* ]]; then
+      echo "$app: unchanged, nothing to publish"
+      git reset -q --hard
+      return 0
+    fi
     git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit -qm "Update $app in manifest and status"
     if git push -q "$url/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main; then
       return 0
