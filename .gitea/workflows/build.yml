@@ -38,8 +38,15 @@ jobs:
     timeout-minutes: 175
     env:
       # Claimed first, so the longest build doesn't start last.
-      FIRST_APPS: photocraft
+      FIRST_APPS: photocraft vectorcraft
       BUDGET: "6000"
+      # Time limits in build.sh: the build, then the deferred wasm-opt calls.
+      BUILD_MINUTES: "90"
+      OPTIMIZE_MINUTES: "45"
+      # Built with wasm-opt run after the build, as storytold's release does (its actions/defer-wasm-opt,
+      # from this craft-common-actions commit).
+      DEFER_WASM_OPT_APPS: vectorcraft
+      DEFER_WASM_OPT_COMMIT: ab33d09eb84e3925c847087eb9a1cfb592f94da3
       # Taken only by a runner with at least BIG_MEM_GB of memory + swap in all: wasm-bindgen alone needs
       # about 10 GB for vectorcraft, and a runner with 18 GB ran out while building it.
       BIG_APPS: vectorcraft

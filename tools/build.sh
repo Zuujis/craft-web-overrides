@@ -91,5 +91,25 @@ fi
 # Fetch the dependencies first: trunk hides what it is downloading.
 cargo fetch --target wasm32-unknown-unknown
 
-packaging/web/package.sh
+# For DEFER_WASM_OPT_APPS, wasm-opt runs after the build, as storytold's web and web-optimize jobs do:
+# trunk builds with a stand-in that only records each wasm-opt call, so wasm-opt never runs while
+# wasm-bindgen still holds its memory, and then the recorded calls run with their own time limit.
+if grep -qxF "$app" < <(tr ' ' '\n' <<<"${DEFER_WASM_OPT_APPS:-}"); then
+  fetch_commit storytold/craft-common-actions "$DEFER_WASM_OPT_COMMIT" "$deps/common"
+  defer=$deps/common/actions/defer-wasm-opt/defer_wasm_opt.py
+  state=$deps/defer-state
+  site=$deps/defer-site
+  trunk_version=$(trunk --version | awk '{ print $2 }')
+  python3 -I "$defer" prepare --state "$state" --root "$src" --trunk-version "$trunk_version"
+  # The stand-in's build runs package.sh again with the real wasm-opt when it can't defer.
+  timeout "${BUILD_MINUTES:-90}m" "$state/build" packaging/web/package.sh
+  python3 -I "$defer" finish --state "$state" --root "$src" --out "$site"
+  if [ -d "$site/dist" ]; then
+    timeout "${OPTIMIZE_MINUTES:-45}m" python3 -I "$defer" replay --root "$src" --out "$site"
+    packaging/web/package.sh --skip-build
+    python3 -I "$defer" check-names --root "$src" --out "$site"
+  fi
+else
+  timeout "${BUILD_MINUTES:-90}m" packaging/web/package.sh
+fi
 cp dist/release/"$app"-web-*.zip "$out/"

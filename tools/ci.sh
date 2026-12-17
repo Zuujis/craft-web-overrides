@@ -123,7 +123,10 @@ build() { # <n>
     if [ $(($(date +%s) - $(cat "$JOB_TMP/start"))) -ge "$BUDGET" ]; then
       python3 -I -c 'import json, sys; p = sys.argv[1]; r = json.load(open(p)); r["build"] = False; json.dump(r, open(p, "w"))' "$out/result.json"
       echo "$app: left for the next run"
-    elif ! clean timeout 90m tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
+    # build.sh limits the build and the deferred wasm-opt itself; this only stops a step they don't cover.
+    elif ! clean BUILD_MINUTES="$BUILD_MINUTES" OPTIMIZE_MINUTES="$OPTIMIZE_MINUTES" \
+      DEFER_WASM_OPT_APPS="${DEFER_WASM_OPT_APPS:-}" DEFER_WASM_OPT_COMMIT="$DEFER_WASM_OPT_COMMIT" \
+      timeout "$((BUILD_MINUTES + OPTIMIZE_MINUTES + 15))m" tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
       echo "$app" >>"$JOB_TMP/failed"
     fi
   else
