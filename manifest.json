@@ -136,15 +136,11 @@
     "version": "0.23.2"
   },
   "photocraft": {
-    "dir": "0.23.1-z9cb81798",
-    "id": "9cb81798",
+    "dir": "0.24.6-z484cff39",
+    "id": "484cff39",
     "patches": [
       {
-        "patch": "storytold/photocraft#10248",
-        "why": "Since 0.17.0 the web zip ships wasm-bindgen's snippets only at the top, but app/photocraft-web.js imports ./snippets/\u2026 next to itself: inline0.js 404s and the app hangs on \"Loading PhotoCraft\u2026\" (storytold/photocraft#10491, #10017)"
-      },
-      {
-        "patch": "zuujis-craft/photocraft:fix/web-crash-recovery-0.18",
+        "patch": "zuujis-craft/photocraft:fix/web-crash-recovery-0.24",
         "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
       },
       {
@@ -152,12 +148,12 @@
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.23.1-z9cb81798",
-    "sha256": "5eaeb0d46c622b1b74895acc2be341a0cd12647c3da5c5330747fcb6b54e2f29",
-    "source": "9932bbc76cf31bd4427ee49873abd845a02b9ba7",
-    "upstream_tag": "v0.23.1",
-    "url": "https://github.com/zuujis-craft/craft-web-overrides/releases/download/photocraft-0.23.1-z9cb81798/photocraft-web-0.23.1.zip",
-    "version": "0.23.1"
+    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.24.6-z484cff39",
+    "sha256": "0ab78c5798af56591000cda35f7e247f9115ae938b0ec8469021e0db600bddbe",
+    "source": "7d370bea82f503d7adff02fe80a369f82d912bce",
+    "upstream_tag": "v0.24.6",
+    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/photocraft-0.24.6-z484cff39/photocraft-web-0.24.6.zip",
+    "version": "0.24.6"
   },
   "soundcraft": {
     "dir": "0.21.0-z1802ade5",

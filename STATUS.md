@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-17 02:14 UTC.
+Last run 2026-12-17 02:23 UTC.
 
 | App | Result |
 | --- | --- |
@@ -11,7 +11,7 @@ Last run 2026-12-17 02:14 UTC.
 | filmcraft | unchanged: 0.21.1-zbd60846b |
 | gridcraft | unchanged: 0.20.0-z8f2ac177 |
 | pdfcraft | unchanged: 0.23.2-z003179aa |
-| photocraft | unchanged: 0.23.1-z9cb81798 |
+| photocraft | built photocraft-0.24.6-z484cff39 |
 | soundcraft | built soundcraft-0.21.0-z1802ade5 |
 | vectorcraft | failed: no result (see the run log); serving storytold's release |
 | wordcraft | unchanged: 0.18.1-za940e45b |
@@ -25,6 +25,6 @@ Last run 2026-12-17 02:14 UTC.
 - **filmcraft** 0.21.1-zbd60846b ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/filmcraft-0.21.1-zbd60846b)): zuujis-craft/filmcraft:fix/opfs-write-webkit
 - **gridcraft** 0.20.0-z8f2ac177 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8f2ac177)): zuujis-craft/gridcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **pdfcraft** 0.23.2-z003179aa ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z003179aa)): zuujis-craft/pdfcraft:fix/web-recovery-0.23; zuujis-craft/craft-libs:web-recovery@fd0185e934
-- **photocraft** 0.23.1-z9cb81798 ([release](https://github.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.23.1-z9cb81798)): storytold/photocraft#10248; zuujis-craft/photocraft:fix/web-crash-recovery-0.18; zuujis-craft/craft-libs:web-recovery@fd0185e934
+- **photocraft** 0.24.6-z484cff39 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.24.6-z484cff39)): zuujis-craft/photocraft:fix/web-crash-recovery-0.24; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **soundcraft** 0.21.0-z1802ade5 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/soundcraft-0.21.0-z1802ade5)): zuujis-craft/soundcraft:fix/web-recovery-0.21; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **wordcraft** 0.18.1-za940e45b ([release](https://github.com/zuujis-craft/craft-web-overrides/releases/tag/wordcraft-0.18.1-za940e45b)): zuujis-craft/wordcraft:fix/web-recovery-0.17; zuujis-craft/craft-libs:web-recovery@fd0185e934
