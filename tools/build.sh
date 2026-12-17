@@ -37,7 +37,9 @@ export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 
 fetch_commit() { # <repository> <commit> <directory>
   git init -q "$3"
-  git -C "$3" fetch -q --depth 1 "https://github.com/$1.git" "$2"
+  # The Gitea copy first, GitHub when it lacks the commit.
+  { [ -n "${GITEA:-}" ] && git -C "$3" fetch -q --depth 1 "$GITEA/zuujis-craft/${1#*/}.git" "$2"; } ||
+    git -C "$3" fetch -q --depth 1 "https://github.com/$1.git" "$2"
   git -C "$3" checkout -q --detach FETCH_HEAD
 }
 
@@ -66,6 +68,25 @@ export BUILD_DATE BUILD_SHA "${prefix}_VERSION=$version" "${prefix}_BUILD_DATE=$
 # The wasm is public: keep this machine's folders out of it.
 export CARGO_INCREMENTAL=0
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$src=/build/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo"
+
+# Dependencies come from the Gitea copy where it has every commit the app pins (nearer than GitHub), else GitHub.
+if [ -n "${GITEA:-}" ] && [ -f Cargo.lock ]; then
+  n=${GIT_CONFIG_COUNT:-0}
+  for repo in $(sed -n 's|^source = "git+https://github.com/storytold/\([A-Za-z0-9_.-]*\)[?#].*|\1|p' Cargo.lock | sed 's|\.git$||' | sort -u); do
+    all=1
+    for sha in $(sed -n "s|^source = \"git+https://github.com/storytold/${repo//./\\.}\(\.git\)\{0,1\}[?#].*#\([0-9a-f]\{40\}\)\"|\2|p" Cargo.lock | sort -u); do
+      curl -fsS -o /dev/null --max-time 15 "$GITEA/api/v1/repos/zuujis-craft/$repo/git/commits/$sha" 2>/dev/null || { all=; break; }
+    done
+    if [ -z "$all" ]; then
+      echo "$repo: from GitHub"
+      continue
+    fi
+    export "GIT_CONFIG_KEY_$n=url.$GITEA/zuujis-craft/$repo.insteadOf" "GIT_CONFIG_VALUE_$n=https://github.com/storytold/$repo"
+    n=$((n + 1))
+    export GIT_CONFIG_COUNT=$n
+    echo "$repo: from Gitea"
+  done
+fi
 
 # Fetch the dependencies first: trunk hides what it is downloading.
 cargo fetch --target wasm32-unknown-unknown

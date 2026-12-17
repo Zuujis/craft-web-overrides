@@ -2,9 +2,14 @@
 # commits manifest.json and STATUS.md, which the mirror reads. Only an app whose inputs changed is built.
 #
 # Two jobs share the apps, one on each runner: the aarch64 one takes ARM_APPS, the x86_64 one all the others.
-# The output is WebAssembly, so it doesn't matter which builds an app. Each job builds one app after another
-# and publishes its own. No new build starts after BUDGET seconds; the next run takes the rest. Plain shell
-# steps only: no `uses:` actions.
+# The output is WebAssembly, so it doesn't matter which builds an app. Each job builds its apps one after
+# another and publishes each as soon as it is built, so a failed or killed job loses only the app it was on.
+# No new build starts after BUDGET seconds; the next run takes the rest. Plain shell steps only: no `uses:`.
+#
+# Build and Publish are separate steps so the token never sits in the environment of a build, which runs other
+# people's build scripts. Each Publish runs tools/ci.sh from a fresh checkout of main, with a fresh HOME and
+# no global git config, so nothing a build left in the job's folders runs with the token. There is one
+# Build/Publish pair per slot; `ci.sh apps` fails if a runner has more apps than slots.
 name: Build overrides
 
 on:
@@ -33,8 +38,11 @@ jobs:
     timeout-minutes: 175
     env:
       ARM_APPS: photocraft soundcraft vectorcraft wordcraft
-      CARGO_TERM_COLOR: always
       BUDGET: "6000"
+      # A runner with less than this is stopped before it builds anything.
+      MIN_DISK_GB: "20"
+      MIN_MEM_GB: "6"
+      CARGO_TERM_COLOR: always
     steps:
       - name: Fresh homes
         run: |
@@ -58,6 +66,9 @@ jobs:
           git -C "$JOB_TMP/repo" checkout -q --detach FETCH_HEAD
           git -C "$JOB_TMP/repo" log -1 --format='%h %s'
 
+      - name: Check runner
+        run: bash "$JOB_TMP/repo/tools/ci.sh" check
+
       - name: Install trunk
         run: |
           set -euo pipefail
@@ -72,67 +83,144 @@ jobs:
           echo "$sum  $JOB_TMP/trunk.tar.gz" | sha256sum -c -
           tar -xz -C "$JOB_TMP/bin" -f "$JOB_TMP/trunk.tar.gz" trunk
 
-      # This step runs other people's build scripts, so it gets a clean environment with no token in it.
-      - name: Build what changed
+      - name: Choose apps
+        run: bash "$JOB_TMP/repo/tools/ci.sh" apps
+
+      - name: Build 1
         env:
           FORCE: ${{ inputs.force }}
-        run: |
-          set -euo pipefail
-          cd "$JOB_TMP/repo"
-          command -v rustup >/dev/null || PATH=$PATH:/opt/rust/cargo/bin
-          clean() {
-            env -i PATH="$JOB_TMP/bin:$PATH" HOME="$HOME" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \
-              XDG_CACHE_HOME="$XDG_CACHE_HOME" LANG=C.UTF-8 CARGO_TERM_COLOR=always \
-              CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://gitea.zuujis.com/zuujis-craft/.insteadOf \
-              GIT_CONFIG_VALUE_0=https://github.com/zuujis-craft/ "$@"
-          }
-          force=()
-          [ "$FORCE" != true ] || force=(--force)
-          apps=$(python3 -I -c 'import json, os, platform
-          arm = os.environ["ARM_APPS"].split()
-          apps = sorted(json.load(open("overrides.json"))["apps"])
-          print(" ".join(a for a in apps if (a in arm) == (platform.machine() == "aarch64")))')
-          echo "$apps" >"$JOB_TMP/apps"
-          : >"$JOB_TMP/failed"
-          for app in $apps; do
-            echo "== $app"
-            out=$JOB_TMP/results/result-$app
-            if ! clean python3 tools/prepare.py "$app" --src "$JOB_TMP/src" --out "$out" "${force[@]}" >"$JOB_TMP/prepared"; then
-              echo "$app" >>"$JOB_TMP/failed"
-            elif grep -qx build=true "$JOB_TMP/prepared"; then
-              if [ "$SECONDS" -ge "$BUDGET" ]; then
-                python3 -I -c 'import json, sys; p = sys.argv[1]; r = json.load(open(p)); r["build"] = False; json.dump(r, open(p, "w"))' "$out/result.json"
-                echo "$app: left for the next run"
-              elif ! clean timeout 90m tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
-                echo "$app" >>"$JOB_TMP/failed"
-              fi
-            fi
-            rm -rf "$JOB_TMP/src"
-          done
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 1
 
-      - name: Publish
+      - name: Publish 1
         env:
           GITEA_TOKEN: ${{ gitea.token }}
         run: |
           set -euo pipefail
-          cd "$JOB_TMP/repo"
-          url=${GITHUB_SERVER_URL%/}
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
-          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
-          # The other job writes the same two files. If it pushed first, publish again on top of it.
-          for attempt in 1 2 3 4 5; do
-            git fetch -q "$url/$GITHUB_REPOSITORY.git" refs/heads/main
-            git reset -q --hard FETCH_HEAD
-            python3 tools/publish.py "$JOB_TMP/results" $(cat "$JOB_TMP/apps")
-            git add manifest.json STATUS.md
-            if git diff --cached --quiet; then exit 0; fi
-            git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit -qm "Update manifest and status"
-            if git push -q "$url/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main; then exit 0; fi
-          done
-          echo "could not push the manifest" >&2
-          exit 1
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 1 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 2
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 2
+
+      - name: Publish 2
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 2 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 3
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 3
+
+      - name: Publish 3
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 3 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 4
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 4
+
+      - name: Publish 4
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 4 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 5
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 5
+
+      - name: Publish 5
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 5 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 6
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 6
+
+      - name: Publish 6
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 6 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 7
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 7
+
+      - name: Publish 7
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 7 "$HOME/pub"
+          rm -rf "$HOME"
+
+      - name: Build 8
+        env:
+          FORCE: ${{ inputs.force }}
+        run: bash "$JOB_TMP/repo/tools/ci.sh" build 8
+
+      - name: Publish 8
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+        run: |
+          set -euo pipefail
+          export HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null
+          git init -q "$HOME/pub"
+          git -C "$HOME/pub" fetch -q --depth 1 "${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$HOME/pub" checkout -q --detach FETCH_HEAD
+          bash "$HOME/pub/tools/ci.sh" publish 8 "$HOME/pub"
+          rm -rf "$HOME"
 
       - name: Report failures
         run: |

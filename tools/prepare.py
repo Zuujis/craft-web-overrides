@@ -18,7 +18,7 @@ A patch that doesn't apply fails the run; the mirror then serves storytold's rel
 Our patch branches come from Gitea; storytold's releases and PRs from GitHub.
 Needs git. GH_TOKEN is optional, for a higher GitHub API limit (only public data is read).
 """
-import argparse, hashlib, json, os, re, subprocess, sys, urllib.request
+import argparse, hashlib, json, os, re, subprocess, sys, urllib.parse, urllib.request
 
 UPSTREAM = "storytold"
 # Where our forks (the `branch` patches and `libs`) live.
@@ -35,6 +35,18 @@ def api(path):
         req.add_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
+
+
+def latest_release(app):
+    """The latest release's tag, read from where github.com/<owner>/<app>/releases/latest redirects to.
+    That page is not GitHub's API, so it doesn't count against the anonymous rate limit."""
+    req = urllib.request.Request(f"https://github.com/{UPSTREAM}/{app}/releases/latest", method="HEAD")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        url = r.geturl()
+    prefix = f"https://github.com/{UPSTREAM}/{app}/releases/tag/"
+    if not url.startswith(prefix):
+        sys.exit(f"{app}: no latest release ({url})")
+    return urllib.parse.unquote(url[len(prefix):])
 
 
 def git(src, *args, check=True):
@@ -125,7 +137,7 @@ def main():
     overrides = json.load(open(os.path.join(ROOT, "overrides.json")))
     patches = overrides["apps"][a.app]["patches"]
     manifest = json.load(open(a.manifest)) if os.path.exists(a.manifest) else {}
-    tag = api(f"repos/{UPSTREAM}/{a.app}/releases/latest")["tag_name"]
+    tag = latest_release(a.app)
     if not VERSION.fullmatch(tag.lstrip("v")) or ".." in tag:
         sys.exit(f"{a.app}: release tag {tag!r} doesn't look like a version; not building it")
 
