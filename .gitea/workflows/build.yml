@@ -40,6 +40,10 @@ jobs:
       # Claimed first, so the longest build doesn't start last.
       FIRST_APPS: photocraft
       BUDGET: "6000"
+      # Taken only by a runner with at least BIG_MEM_GB of memory + swap in all: wasm-bindgen alone needs
+      # about 10 GB for vectorcraft, and a runner with 18 GB ran out while building it.
+      BIG_APPS: vectorcraft
+      BIG_MEM_GB: "20"
       # A runner with less than this is stopped before it builds anything.
       MIN_DISK_GB: "20"
       MIN_MEM_GB: "6"

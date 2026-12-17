@@ -51,8 +51,14 @@ claim() { # the next app nobody has taken, into $JOB_TMP/apps; run in a checkout
   fi
   taken=$(git ls-remote "$url/$GITHUB_REPOSITORY.git" "refs/claims/$GITHUB_RUN_ID/*" | sed 's|.*/||') || return 0
   tree=$(git hash-object -t tree -w --stdin </dev/null)
+  # Memory + swap this machine has in all, for BIG_APPS.
+  total=$(awk '/^(MemTotal|SwapTotal):/ { k += $2 } END { print int(k / 1048576) }' /proc/meminfo)
   while read -r next; do
     if grep -qxF "$next" <<<"$taken"; then
+      continue
+    fi
+    if grep -qxF "$next" < <(tr ' ' '\n' <<<"${BIG_APPS:-}") && [ "$total" -lt "$BIG_MEM_GB" ]; then
+      echo "$next: needs $BIG_MEM_GB GB of memory + swap, this runner has $total; left for the other runner"
       continue
     fi
     mark=$(echo "$(uname -m) $(hostname) $(date +%s%N)" |
