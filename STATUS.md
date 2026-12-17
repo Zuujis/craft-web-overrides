@@ -10,7 +10,7 @@ Last run 2026-12-17 01:59 UTC.
 | effectcraft | unchanged: 0.26.0-z722f12e6 |
 | filmcraft | unchanged: 0.21.1-zbd60846b |
 | gridcraft | unchanged: 0.20.0-z8f2ac177 |
-| pdfcraft | built pdfcraft-0.23.2-z003179aa |
+| pdfcraft | unchanged: 0.23.2-z003179aa |
 | photocraft | unchanged: 0.23.1-z9cb81798 |
 | soundcraft | failed: no result (see the run log); serving storytold's release |
 | vectorcraft | failed: no result (see the run log); serving storytold's release |
