@@ -7,17 +7,33 @@
 set -euo pipefail
 
 app=$1
+tools=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$2" && pwd)
 out=$(cd "$3" && pwd)
 deps=$(mktemp -d)
 trap 'rm -rf "$deps"' EXIT
 cd "$src"
 
+# Some build machines have no zip.
+if ! command -v zip >/dev/null; then
+  mkdir "$deps/bin"
+  install -m 755 "$tools/zip.py" "$deps/bin/zip"
+  export PATH=$deps/bin:$PATH
+fi
+
 # The toolchain the app pins.
 channel=$(sed -n 's/^channel *= *"\([0-9A-Za-z.-]*\)".*/\1/p' rust-toolchain.toml 2>/dev/null || true)
 channel=${channel:-stable}
-rustup toolchain install "$channel" --profile minimal --no-self-update --component clippy,rustfmt --target wasm32-unknown-unknown
+# Tried again: a runner's connection to the download server can drop.
+for attempt in 1 2 3; do
+  rustup toolchain install "$channel" --profile minimal --no-self-update --component clippy,rustfmt --target wasm32-unknown-unknown && break
+  [ "$attempt" != 3 ] || exit 1
+  sleep 20
+done
 export RUSTUP_TOOLCHAIN=$channel
+
+# A download that stalls fails instead of hanging the whole run.
+export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 
 fetch_commit() { # <repository> <commit> <directory>
   git init -q "$3"
@@ -50,6 +66,9 @@ export BUILD_DATE BUILD_SHA "${prefix}_VERSION=$version" "${prefix}_BUILD_DATE=$
 # The wasm is public: keep this machine's folders out of it.
 export CARGO_INCREMENTAL=0
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$src=/build/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo"
+
+# Fetch the dependencies first: trunk hides what it is downloading.
+cargo fetch --target wasm32-unknown-unknown
 
 packaging/web/package.sh
 cp dist/release/"$app"-web-*.zip "$out/"

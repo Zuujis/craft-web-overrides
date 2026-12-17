@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Publishes the builds of one workflow run and rewrites manifest.json and STATUS.md.
 
-    tools/publish.py <results dir>     (each app's prepare result.json and zip in <results dir>/result-<app>/)
+    tools/publish.py <results dir> [app...]     (each app's prepare result.json and zip in <results dir>/result-<app>/;
+                                                 with app names, only those are touched)
 
 For an app built in this run: a release `<app>-<version>-z<id>` with the zip, and its manifest entry.
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
@@ -119,13 +120,24 @@ def app_dir(results_dir, app):
     return own
 
 
+def old_status():
+    """The (app, result) rows of the STATUS.md the last run wrote."""
+    path = os.path.join(ROOT, "STATUS.md")
+    if not os.path.exists(path):
+        return []
+    table = open(path).read().split("## Served")[0]
+    return re.findall(r"^\| ([a-z0-9-]+) \| (.*) \|$", table, re.M)
+
+
 def main():
     results_dir = sys.argv[1]
     overrides = json.load(open(os.path.join(ROOT, "overrides.json")))["apps"]
     path = os.path.join(ROOT, "manifest.json")
     manifest = json.load(open(path)) if os.path.exists(path) else {}
+    # Only these apps, when the run is split between jobs: the others keep what they have.
+    mine = sys.argv[2:] or sorted(overrides)
     status = []
-    for app in sorted(overrides):
+    for app in mine:
         src = app_dir(results_dir, app)
         files = glob.glob(os.path.join(src, "result.json"))
         if not files:
@@ -166,10 +178,12 @@ def main():
         manifest.pop(app)
         status.append((app, "removed from overrides.json: back to storytold's release"))
     for app, entry in sorted(manifest.items()):
-        copy_old(app, entry)
+        if app in mine:
+            copy_old(app, entry)
     json.dump(manifest, open(path, "w"), indent=2, sort_keys=True)
     open(path, "a").write("\n")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    status = sorted(status + [row for row in old_status() if row[0] in overrides and row[0] not in mine])
     with open(os.path.join(ROOT, "STATUS.md"), "w") as f:
         f.write(f"# Status\n\nLast run {now}.\n\n| App | Result |\n| --- | --- |\n")
         for app, text in status:

@@ -1,8 +1,10 @@
 # Builds the patched web apps listed in overrides.json and publishes them as releases of this repository, then
 # commits manifest.json and STATUS.md, which the mirror reads. Only an app whose inputs changed is built.
 #
-# The apps build one after another in one job. No new build starts after BUDGET seconds; the next run takes
-# the rest. Plain shell steps only: no `uses:` actions.
+# Two jobs share the apps, one on each runner: the aarch64 one takes ARM_APPS, the x86_64 one all the others.
+# The output is WebAssembly, so it doesn't matter which builds an app. Each job builds one app after another
+# and publishes its own. No new build starts after BUDGET seconds; the next run takes the rest. Plain shell
+# steps only: no `uses:` actions.
 name: Build overrides
 
 on:
@@ -23,9 +25,14 @@ concurrency:
 
 jobs:
   build:
-    runs-on: x86_64-host
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch }}-host
     timeout-minutes: 175
     env:
+      ARM_APPS: photocraft soundcraft vectorcraft wordcraft
       CARGO_TERM_COLOR: always
       BUDGET: "6000"
     steps:
@@ -55,9 +62,14 @@ jobs:
         run: |
           set -euo pipefail
           # The version and checksum storytold's install-trunk action uses.
+          case $(uname -m) in
+            x86_64) sum=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b ;;
+            aarch64) sum=b1d8e60e454f7fc182d9a4d95d1506ffbae947d8ba90f8f6f02da93b60f980f9 ;;
+            *) echo "no trunk checksum for $(uname -m)" >&2; exit 1 ;;
+          esac
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$JOB_TMP/trunk.tar.gz" \
-            https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
-          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  $JOB_TMP/trunk.tar.gz" | sha256sum -c -
+            "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-$(uname -m)-unknown-linux-gnu.tar.gz"
+          echo "$sum  $JOB_TMP/trunk.tar.gz" | sha256sum -c -
           tar -xz -C "$JOB_TMP/bin" -f "$JOB_TMP/trunk.tar.gz" trunk
 
       # This step runs other people's build scripts, so it gets a clean environment with no token in it.
@@ -67,6 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$JOB_TMP/repo"
+          command -v rustup >/dev/null || PATH=$PATH:/opt/rust/cargo/bin
           clean() {
             env -i PATH="$JOB_TMP/bin:$PATH" HOME="$HOME" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \
               XDG_CACHE_HOME="$XDG_CACHE_HOME" LANG=C.UTF-8 CARGO_TERM_COLOR=always \
@@ -76,7 +89,11 @@ jobs:
           }
           force=()
           [ "$FORCE" != true ] || force=(--force)
-          apps=$(python3 -I -c 'import json; print(" ".join(sorted(json.load(open("overrides.json"))["apps"])))')
+          apps=$(python3 -I -c 'import json, os, platform
+          arm = os.environ["ARM_APPS"].split()
+          apps = sorted(json.load(open("overrides.json"))["apps"])
+          print(" ".join(a for a in apps if (a in arm) == (platform.machine() == "aarch64")))')
+          echo "$apps" >"$JOB_TMP/apps"
           : >"$JOB_TMP/failed"
           for app in $apps; do
             echo "== $app"
@@ -87,7 +104,7 @@ jobs:
               if [ "$SECONDS" -ge "$BUDGET" ]; then
                 python3 -I -c 'import json, sys; p = sys.argv[1]; r = json.load(open(p)); r["build"] = False; json.dump(r, open(p, "w"))' "$out/result.json"
                 echo "$app: left for the next run"
-              elif ! clean tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
+              elif ! clean timeout 90m tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
                 echo "$app" >>"$JOB_TMP/failed"
               fi
             fi
@@ -100,17 +117,22 @@ jobs:
         run: |
           set -euo pipefail
           cd "$JOB_TMP/repo"
-          python3 tools/publish.py "$JOB_TMP/results"
-          git add manifest.json STATUS.md
-          if git diff --cached --quiet; then exit 0; fi
           url=${GITHUB_SERVER_URL%/}
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
           export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
-          git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit -qm "Update manifest and status"
-          git fetch -q "$url/$GITHUB_REPOSITORY.git" refs/heads/main
-          git -c user.name=zuujiscom -c user.email=zuujis@gmail.com rebase -q FETCH_HEAD
-          git push -q "$url/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main
+          # The other job writes the same two files. If it pushed first, publish again on top of it.
+          for attempt in 1 2 3 4 5; do
+            git fetch -q "$url/$GITHUB_REPOSITORY.git" refs/heads/main
+            git reset -q --hard FETCH_HEAD
+            python3 tools/publish.py "$JOB_TMP/results" $(cat "$JOB_TMP/apps")
+            git add manifest.json STATUS.md
+            if git diff --cached --quiet; then exit 0; fi
+            git -c user.name=zuujiscom -c user.email=zuujis@gmail.com commit -qm "Update manifest and status"
+            if git push -q "$url/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main; then exit 0; fi
+          done
+          echo "could not push the manifest" >&2
+          exit 1
 
       - name: Report failures
         run: |
