@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-17 02:41 UTC.
+Last run 2026-12-17 04:22 UTC.
 
 | App | Result |
 | --- | --- |
@@ -13,7 +13,7 @@ Last run 2026-12-17 02:41 UTC.
 | pdfcraft | unchanged: 0.23.2-z003179aa |
 | photocraft | built photocraft-0.24.6-z484cff39 |
 | soundcraft | built soundcraft-0.21.0-z1802ade5 |
-| vectorcraft | failed: no result (see the run log); serving storytold's release |
+| vectorcraft | failed: build gave 0 zips; serving storytold's release |
 | wordcraft | built wordcraft-0.21.0-z8b4a2541 |
 
 ## Served
