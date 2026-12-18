@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-18 06:42 UTC.
+Last run 2026-12-18 06:43 UTC.
 
 | App | Result |
 | --- | --- |
@@ -12,7 +12,7 @@ Last run 2026-12-18 06:42 UTC.
 | gridcraft | unchanged: 0.20.0-z8f2ac177 |
 | pdfcraft | unchanged: 0.23.2-z003179aa |
 | photocraft | built photocraft-0.24.6-z484cff39 |
-| soundcraft | built soundcraft-0.21.0-z1802ade5 |
+| soundcraft | failed: no result (see the run log); serving storytold's release |
 | vectorcraft | built vectorcraft-0.26.0-z39ca90c3 |
 | wordcraft | built wordcraft-0.21.0-z8b4a2541 |
 
@@ -25,6 +25,5 @@ Last run 2026-12-18 06:42 UTC.
 - **gridcraft** 0.20.0-z8f2ac177 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8f2ac177)): zuujis-craft/gridcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **pdfcraft** 0.23.2-z003179aa ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z003179aa)): zuujis-craft/pdfcraft:fix/web-recovery-0.23; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **photocraft** 0.24.6-z484cff39 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.24.6-z484cff39)): zuujis-craft/photocraft:fix/web-crash-recovery-0.24; zuujis-craft/craft-libs:web-recovery@fd0185e934
-- **soundcraft** 0.21.0-z1802ade5 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/soundcraft-0.21.0-z1802ade5)): zuujis-craft/soundcraft:fix/web-recovery-0.21; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **vectorcraft** 0.26.0-z39ca90c3 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/vectorcraft-0.26.0-z39ca90c3)): zuujis-craft/vectorcraft:fix/web-recovery-0.26; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **wordcraft** 0.21.0-z8b4a2541 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/wordcraft-0.21.0-z8b4a2541)): zuujis-craft/wordcraft:fix/web-recovery-0.21; zuujis-craft/craft-libs:web-recovery@fd0185e934
