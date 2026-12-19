@@ -71,26 +71,6 @@
     "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/filmcraft-0.21.1-zbd60846b/filmcraft-web-0.21.1.zip",
     "version": "0.21.1"
   },
-  "gridcraft": {
-    "dir": "0.20.0-z8f2ac177",
-    "id": "8f2ac177",
-    "patches": [
-      {
-        "patch": "zuujis-craft/gridcraft:fix/web-recovery-0.20",
-        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved workbooks are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
-      },
-      {
-        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
-        "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
-      }
-    ],
-    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8f2ac177",
-    "sha256": "7bfc4e79d7fa23ed3a29e643350798513ac32a94be1595282d81be75987bb5b6",
-    "source": "54da387f03a458ed1ba2522c6759d80bb274c598",
-    "upstream_tag": "v0.20.0",
-    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/gridcraft-0.20.0-z8f2ac177/gridcraft-web-0.20.0.zip",
-    "version": "0.20.0"
-  },
   "pdfcraft": {
     "dir": "0.23.2-z003179aa",
     "id": "003179aa",
