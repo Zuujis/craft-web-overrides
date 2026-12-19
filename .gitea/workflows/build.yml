@@ -16,8 +16,9 @@ on:
   push:
     branches: [main]
     paths: [overrides.json, "tools/**", .gitea/workflows/build.yml]
-  schedule:
-    - cron: "41 */3 * * *"
+  # Paused for now; restore to run every 3 hours again.
+  # schedule:
+  #   - cron: "41 */3 * * *"
   workflow_dispatch:
     inputs:
       force:
