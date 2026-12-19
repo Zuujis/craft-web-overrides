@@ -69,7 +69,7 @@
     "cadcraft": {
       "patches": [
         {
-          "branch": "zuujis-craft/cadcraft:fix/web-recovery-0.21",
+          "branch": "zuujis-craft/cadcraft:fix/web-recovery-0.22",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved drawings are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash in Drawing Recovery; a restored profile no longer makes the new empty drawing look unsaved. It also refused DWG files: DWG and DWT drawings now open and save (storytold/cadcraft#2512, the decoder from the craft-libs web-dwg override), and Save writes an opened drawing back under its own name and format"
         }
       ]
