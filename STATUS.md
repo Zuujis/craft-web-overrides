@@ -5,7 +5,7 @@ Last run 2026-12-20 01:09 UTC.
 | App | Result |
 | --- | --- |
 | cadcraft | failed: no result (see the run log); serving storytold's release |
-| deckcraft | unchanged: 0.20.0-zc965addc |
+| deckcraft | failed: no result (see the run log); serving storytold's release |
 | designcraft | unchanged: 0.22.0-z7c812ca6 |
 | effectcraft | unchanged: 0.26.0-z722f12e6 |
 | filmcraft | unchanged: 0.21.1-zbd60846b |
@@ -18,7 +18,6 @@ Last run 2026-12-20 01:09 UTC.
 
 ## Served
 
-- **deckcraft** 0.20.0-zc965addc ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/deckcraft-0.20.0-zc965addc)): zuujis-craft/deckcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **designcraft** 0.22.0-z7c812ca6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.22.0-z7c812ca6)): zuujis-craft/designcraft:fix/web-recovery-0.22; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **effectcraft** 0.26.0-z722f12e6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/effectcraft-0.26.0-z722f12e6)): zuujis-craft/effectcraft:fix/web-0.26
 - **filmcraft** 0.21.1-zbd60846b ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/filmcraft-0.21.1-zbd60846b)): zuujis-craft/filmcraft:fix/opfs-write-webkit
