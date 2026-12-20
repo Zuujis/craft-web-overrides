@@ -1,5 +1,5 @@
 # Builds the patched web apps listed in overrides.json and publishes them as releases of this repository, then
-# commits manifest.json, STATUS.md and tried.json. The schedule only looks for new storytold releases (a tiny
+# commits manifest.json, STATUS.md and tried.json. The schedule runs once a day and only looks for new storytold releases (a tiny
 # job); an app is built when its newest release has not been tried yet. A run by hand can name apps or force a rebuild.
 #
 # Each build job runs other people's build scripts, so it has read-only permissions and no token in its checkout.
@@ -8,7 +8,7 @@ name: Build overrides
 
 on:
   schedule:
-    - cron: "41 */6 * * *"
+    - cron: "41 4 * * *"
   workflow_dispatch:
     inputs:
       apps:

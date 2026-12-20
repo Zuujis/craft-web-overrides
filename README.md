@@ -17,7 +17,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    app's `Cargo.lock` is moved to its commit, and the patch file is part of the build id, so a fix in the library
    rebuilds every app that uses it. Code several apps need (the web builds' crash-recovery autosave,
    `craft-web-recovery`) lives there once; each app's patch only hooks it up.
-2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Every 6 hours it looks for new
+2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Once a day (04:41 UTC) it looks for new
    storytold releases (a small job) and builds only an app whose newest release has not been tried yet; a run by hand
    can name apps or force a rebuild.
    For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
