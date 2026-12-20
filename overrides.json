@@ -61,7 +61,7 @@
     "designcraft": {
       "patches": [
         {
-          "branch": "zuujis-craft/designcraft:fix/web-recovery-0.22",
+          "branch": "zuujis-craft/designcraft:fix/web-autofix-0.23.0-d702a7",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
         }
       ]
