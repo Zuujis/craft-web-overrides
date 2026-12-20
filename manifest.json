@@ -63,6 +63,22 @@
     "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/designcraft-0.23.0-z311a5ed4/designcraft-web-0.23.0.zip",
     "version": "0.23.0"
   },
+  "effectcraft": {
+    "dir": "0.27.0-zfd338d3a",
+    "id": "fd338d3a",
+    "patches": [
+      {
+        "patch": "zuujis-craft/effectcraft:fix/web-autofix-0.27.0-1fbecb",
+        "why": "Safari's WebGPU refuses fxn_median_huang (its 2048-entry histogram is over WebKit's 8192-byte limit on a function's variables), and since every kernel shares one module the whole GPU compositor goes; the histogram now packs 16-bit counts. Also: a second tab restored the first tab's live project and overwrote its session snapshot (one slot per site); only the first tab keeps the session now, and the second says so"
+      }
+    ],
+    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/effectcraft-0.27.0-zfd338d3a",
+    "sha256": "084fce23388f7b75a46d6301c6e9bfa59ea5ffa23e8befc01127ee2be0fc5e67",
+    "source": "3bd6c53e3312a16434b9d87b6e4dbbb2f3b6b98e",
+    "upstream_tag": "v0.27.0",
+    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/effectcraft-0.27.0-zfd338d3a/effectcraft-web-0.27.0.zip",
+    "version": "0.27.0"
+  },
   "filmcraft": {
     "dir": "0.21.1-zbd60846b",
     "id": "bd60846b",
