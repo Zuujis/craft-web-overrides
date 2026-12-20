@@ -43,6 +43,26 @@
     "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/deckcraft-0.20.0-zc965addc/deckcraft-web-0.20.0.zip",
     "version": "0.20.0"
   },
+  "designcraft": {
+    "dir": "0.23.0-z311a5ed4",
+    "id": "311a5ed4",
+    "patches": [
+      {
+        "patch": "zuujis-craft/designcraft:fix/web-autofix-0.23.0-d702a7",
+        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+      },
+      {
+        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
+        "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
+      }
+    ],
+    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.23.0-z311a5ed4",
+    "sha256": "2c9fefce2a6c5b5b4ce3986ff693d093b58108d8cbe4130487ad25d9a9d3bd6e",
+    "source": "7cebb4d89e7102eccaeee7f77968eb7046bccc72",
+    "upstream_tag": "v0.23.0",
+    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/designcraft-0.23.0-z311a5ed4/designcraft-web-0.23.0.zip",
+    "version": "0.23.0"
+  },
   "effectcraft": {
     "dir": "0.26.0-z722f12e6",
     "id": "722f12e6",
