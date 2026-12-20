@@ -1,24 +1,4 @@
 {
-  "pdfcraft": {
-    "dir": "0.23.2-z003179aa",
-    "id": "003179aa",
-    "patches": [
-      {
-        "patch": "zuujis-craft/pdfcraft:fix/web-recovery-0.23",
-        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash; the recovery dialog no longer panics (it used std::time on wasm)"
-      },
-      {
-        "patch": "zuujis-craft/craft-libs:web-recovery@fd0185e934",
-        "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
-      }
-    ],
-    "release": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z003179aa",
-    "sha256": "a48cb34b57333d96053a36865307f26a7b1c5cdd62b422b4169501c35a5b1a42",
-    "source": "f67b7e878b3a79455e5bcbdd14079cfaf2778ddb",
-    "upstream_tag": "v0.23.2",
-    "url": "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/pdfcraft-0.23.2-z003179aa/pdfcraft-web-0.23.2.zip",
-    "version": "0.23.2"
-  },
   "photocraft": {
     "dir": "0.24.6-z484cff39",
     "id": "484cff39",
