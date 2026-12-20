@@ -136,11 +136,17 @@ for a in first + [a for a in apps if a not in first]:
 }
 
 # The zuujis-craft repositories are private. CRAFT_READ_TOKEN (an Actions secret) can only read them; builds hold it.
+# A runner may rewrite Gitea's address in its git config, and git picks a header by the address it ends up using,
+# so the token is given for both.
 clean() {
-  local read=(GIT_CONFIG_COUNT=1)
+  local read=(GIT_CONFIG_COUNT=1) repos=https://gitea.zuujis.com/zuujis-craft/ used header
   if [ -n "${CRAFT_READ_TOKEN:-}" ]; then
-    read=(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=http.https://gitea.zuujis.com/zuujis-craft/.extraHeader
-      "GIT_CONFIG_VALUE_1=Authorization: Basic $(printf 'x-access-token:%s' "$CRAFT_READ_TOKEN" | base64 -w0)")
+    used=$(env -i PATH="$PATH" HOME="$HOME" git ls-remote --get-url "$repos")
+    header="Authorization: Basic $(printf 'x-access-token:%s' "$CRAFT_READ_TOKEN" | base64 -w0)"
+    read=(GIT_CONFIG_COUNT=3 "GIT_CONFIG_KEY_1=http.$repos.extraHeader" "GIT_CONFIG_VALUE_1=$header"
+      "GIT_CONFIG_KEY_2=http.$used.extraHeader" "GIT_CONFIG_VALUE_2=$header")
+    # Not rewritten: the header once, or git would send it twice.
+    [ "$used" != "$repos" ] || read=(GIT_CONFIG_COUNT=2 "${read[@]:1:2}")
   fi
   env -i PATH="$JOB_TMP/bin:$PATH" HOME="$HOME" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \
     XDG_CACHE_HOME="$XDG_CACHE_HOME" LANG=C.UTF-8 CARGO_TERM_COLOR=always \

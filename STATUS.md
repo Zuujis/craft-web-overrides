@@ -1,16 +1,16 @@
 # Status
 
-Last run 2026-12-20 01:10 UTC.
+Last run 2026-12-19 23:53 UTC.
 
 | App | Result |
 | --- | --- |
-| cadcraft | failed: no result (see the run log); serving storytold's release |
-| deckcraft | failed: no result (see the run log); serving storytold's release |
-| designcraft | failed: no result (see the run log); serving storytold's release |
-| effectcraft | failed: no result (see the run log); serving storytold's release |
-| filmcraft | failed: no result (see the run log); serving storytold's release |
-| gridcraft | failed: no result (see the run log); serving storytold's release |
-| pdfcraft | failed: no result (see the run log); serving storytold's release |
+| cadcraft | built cadcraft-0.22.1-zf52e9168 |
+| deckcraft | unchanged: 0.20.0-zc965addc |
+| designcraft | unchanged: 0.22.0-z7c812ca6 |
+| effectcraft | unchanged: 0.26.0-z722f12e6 |
+| filmcraft | unchanged: 0.21.1-zbd60846b |
+| gridcraft | built gridcraft-0.20.0-z8f2ac177 |
+| pdfcraft | unchanged: 0.23.2-z003179aa |
 | photocraft | built photocraft-0.24.6-z484cff39 |
 | soundcraft | built soundcraft-0.21.0-z1802ade5 |
 | vectorcraft | built vectorcraft-0.26.0-z39ca90c3 |
@@ -18,6 +18,13 @@ Last run 2026-12-20 01:10 UTC.
 
 ## Served
 
+- **cadcraft** 0.22.1-zf52e9168 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/cadcraft-0.22.1-zf52e9168)): zuujis-craft/cadcraft:fix/web-recovery-0.22; zuujis-craft/craft-libs:web-recovery@fd0185e934; zuujis-craft/craft-libs:web-dwg@e187f91d49
+- **deckcraft** 0.20.0-zc965addc ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/deckcraft-0.20.0-zc965addc)): zuujis-craft/deckcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
+- **designcraft** 0.22.0-z7c812ca6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.22.0-z7c812ca6)): zuujis-craft/designcraft:fix/web-recovery-0.22; zuujis-craft/craft-libs:web-recovery@fd0185e934
+- **effectcraft** 0.26.0-z722f12e6 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/effectcraft-0.26.0-z722f12e6)): zuujis-craft/effectcraft:fix/web-0.26
+- **filmcraft** 0.21.1-zbd60846b ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/filmcraft-0.21.1-zbd60846b)): zuujis-craft/filmcraft:fix/opfs-write-webkit
+- **gridcraft** 0.20.0-z8f2ac177 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8f2ac177)): zuujis-craft/gridcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
+- **pdfcraft** 0.23.2-z003179aa ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z003179aa)): zuujis-craft/pdfcraft:fix/web-recovery-0.23; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **photocraft** 0.24.6-z484cff39 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.24.6-z484cff39)): zuujis-craft/photocraft:fix/web-crash-recovery-0.24; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **soundcraft** 0.21.0-z1802ade5 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/soundcraft-0.21.0-z1802ade5)): zuujis-craft/soundcraft:fix/web-recovery-0.21; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **vectorcraft** 0.26.0-z39ca90c3 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/vectorcraft-0.26.0-z39ca90c3)): zuujis-craft/vectorcraft:fix/web-recovery-0.26; zuujis-craft/craft-libs:web-recovery@fd0185e934
