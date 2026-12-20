@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-20 17:10 UTC.
+Last run 2026-12-20 21:07 UTC.
 
 | App | Result |
 | --- | --- |
@@ -8,7 +8,7 @@ Last run 2026-12-20 17:10 UTC.
 | deckcraft | unchanged: 0.20.0-zc965addc |
 | designcraft | built designcraft-0.23.0-z311a5ed4 |
 | effectcraft | built effectcraft-0.27.0-zfd338d3a |
-| filmcraft | unchanged: 0.21.1-zbd60846b |
+| filmcraft | built filmcraft-0.21.1-z859b7c79 |
 | gridcraft | built gridcraft-0.20.0-z8f2ac177 |
 | pdfcraft | unchanged: 0.23.2-z003179aa |
 | photocraft | built photocraft-0.24.6-z484cff39 |
@@ -22,7 +22,7 @@ Last run 2026-12-20 17:10 UTC.
 - **deckcraft** 0.20.0-zc965addc ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/deckcraft-0.20.0-zc965addc)): zuujis-craft/deckcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **designcraft** 0.23.0-z311a5ed4 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/designcraft-0.23.0-z311a5ed4)): zuujis-craft/designcraft:fix/web-autofix-0.23.0-d702a7; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **effectcraft** 0.27.0-zfd338d3a ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/effectcraft-0.27.0-zfd338d3a)): zuujis-craft/effectcraft:fix/web-autofix-0.27.0-1fbecb
-- **filmcraft** 0.21.1-zbd60846b ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/filmcraft-0.21.1-zbd60846b)): zuujis-craft/filmcraft:fix/opfs-write-webkit
+- **filmcraft** 0.21.1-z859b7c79 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-z859b7c79)): patches/filmcraft.patch
 - **gridcraft** 0.20.0-z8f2ac177 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8f2ac177)): zuujis-craft/gridcraft:fix/web-recovery-0.20; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **pdfcraft** 0.23.2-z003179aa ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z003179aa)): zuujis-craft/pdfcraft:fix/web-recovery-0.23; zuujis-craft/craft-libs:web-recovery@fd0185e934
 - **photocraft** 0.24.6-z484cff39 ([release](https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/tag/photocraft-0.24.6-z484cff39)): zuujis-craft/photocraft:fix/web-crash-recovery-0.24; zuujis-craft/craft-libs:web-recovery@fd0185e934
