@@ -16,7 +16,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    branch's newest commit, and that commit is part of the build id, so a fix in the library rebuilds every app
    that uses it. Code several apps need (the web builds' crash-recovery autosave, `craft-web-recovery`) lives
    there once; each app's patch only hooks it up.
-2. [`.gitea/workflows/build.yml`](.gitea/workflows/build.yml) runs on Gitea on every change here and every 3 hours.
+2. [`.gitea/workflows/build.yml`](.gitea/workflows/build.yml) runs on Gitea on every change here. Every 3 hours it also looks for new storytold releases, and builds only if there is one.
    For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
    cherry-picks the patches onto it:
    - a patch whose PR was merged before that release, or whose commits are already in it, is dropped;

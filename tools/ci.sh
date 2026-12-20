@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The steps of .gitea/workflows/build.yml.
 #
+#   ci.sh releases <dir>       in <dir>, a checkout of main: new=true if storytold released an app (needs GITEA_TOKEN)
 #   ci.sh check                stop at once if this runner lacks a tool, disk, memory or network
 #   ci.sh apps                 list every app and claim this runner's first one (needs GITEA_TOKEN)
 #   ci.sh build <n>            build the app claimed for slot n; an empty slot does nothing
@@ -31,6 +32,34 @@ check() {
     curl -fsS -o /dev/null --max-time 20 --retry 2 "$u" || { echo "cannot reach $u" >&2; bad=1; }
   done
   [ "$bad" = 0 ] || { echo "this runner is not ready; nothing was built" >&2; exit 1; }
+}
+
+releases() { # <dir>
+  cd "$1"
+  git_auth
+  # A release already looked at is one the manifest was built from, or one with a refs/seen/<app>/<tag> ref.
+  latest=$(python3 -I -c 'import json, sys
+sys.path.insert(0, "tools")
+import prepare
+manifest = json.load(open("manifest.json"))
+for app in sorted(json.load(open("overrides.json"))["apps"]):
+    tag = prepare.latest_release(app)
+    if not prepare.VERSION.fullmatch(tag.lstrip("v")) or ".." in tag:
+        sys.exit(f"{app}: release tag {tag!r} does not look like a version")
+    print(app, tag, int(manifest.get(app, {}).get("upstream_tag") == tag))')
+  seen=$(git ls-remote "$url/$GITHUB_REPOSITORY.git" 'refs/seen/*' | awk '{ print $2 }')
+  new=false
+  while read -r app tag built; do
+    ref=refs/seen/$app/$tag
+    if [ "$built" = 1 ] || grep -qxF "$ref" <<<"$seen"; then
+      continue
+    fi
+    echo "$app: new release $tag"
+    new=true
+    git push -q "$url/$GITHUB_REPOSITORY.git" "HEAD:$ref"
+  done <<<"$latest"
+  echo "new=$new" >>"$GITHUB_OUTPUT"
+  echo "new releases: $new"
 }
 
 app_at() { # <n>
@@ -179,9 +208,10 @@ publish() { # <n> <dir>
 }
 
 case ${1:-} in
+  releases) releases "$2" ;;
   check) check ;;
   apps) choose ;;
   build) build "$2" ;;
   publish) publish "$2" "$3" ;;
-  *) echo "usage: ci.sh check | apps | build <n> | publish <n> <dir>" >&2; exit 2 ;;
+  *) echo "usage: ci.sh releases <dir> | check | apps | build <n> | publish <n> <dir>" >&2; exit 2 ;;
 esac

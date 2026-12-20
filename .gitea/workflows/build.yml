@@ -1,5 +1,6 @@
 # Builds the patched web apps listed in overrides.json and publishes them as releases of this repository, then
-# commits manifest.json and STATUS.md, which the mirror reads. Only an app whose inputs changed is built.
+# commits manifest.json and STATUS.md, which the mirror reads. Only an app whose inputs changed is built, and on
+# the schedule only after a new storytold release.
 #
 # Two jobs, one on each runner, take apps from one list (FIRST_APPS, the slowest, then the rest): whichever is
 # free claims the next one (tools/ci.sh). The output is WebAssembly, so it doesn't matter which builds an app.
@@ -16,9 +17,9 @@ on:
   push:
     branches: [main]
     paths: [overrides.json, "tools/**", .gitea/workflows/build.yml]
-  # Paused for now; restore to run every 3 hours again.
-  # schedule:
-  #   - cron: "41 */3 * * *"
+  # Only looks for new storytold releases (the releases job); nothing is built without one.
+  schedule:
+    - cron: "41 */3 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -30,7 +31,40 @@ concurrency:
   group: build-overrides
 
 jobs:
+  # A scheduled run builds only when storytold has released an app since the last look. A push or a run by
+  # hand always builds. A release is tried once: if it fails, it is not tried again until the next release,
+  # a push or a run by hand.
+  releases:
+    runs-on: x86_64-host
+    timeout-minutes: 15
+    outputs:
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - name: Look for new releases
+        id: look
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != schedule ]; then
+            echo "new=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          url=${GITHUB_SERVER_URL%/}
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.$url/.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITEA_TOKEN" | base64 -w0)"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          git init -q "$tmp/repo"
+          git -C "$tmp/repo" fetch -q --depth 1 "$url/$GITHUB_REPOSITORY.git" refs/heads/main
+          git -C "$tmp/repo" checkout -q --detach FETCH_HEAD
+          bash "$tmp/repo/tools/ci.sh" releases "$tmp/repo"
+
   build:
+    needs: releases
+    if: needs.releases.outputs.new == 'true'
     strategy:
       fail-fast: false
       matrix:
