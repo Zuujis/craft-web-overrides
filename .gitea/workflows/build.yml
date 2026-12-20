@@ -31,14 +31,15 @@ concurrency:
   group: build-overrides
 
 jobs:
-  # A scheduled run builds only when storytold has released an app since the last look. A push or a run by
-  # hand always builds. A release is tried once: if it fails, it is not tried again until the next release,
+  # A scheduled run builds only the apps storytold has released since the last look. A push or a run by
+  # hand looks at every app. A release is tried once: if it fails, it is not tried again until the next release,
   # a push or a run by hand.
   releases:
     runs-on: x86_64-host
     timeout-minutes: 15
     outputs:
       new: ${{ steps.look.outputs.new }}
+      apps: ${{ steps.look.outputs.apps }}
     steps:
       - name: Look for new releases
         id: look
@@ -72,6 +73,8 @@ jobs:
     runs-on: ${{ matrix.arch }}-host
     timeout-minutes: 175
     env:
+      # On the schedule, the newly released apps; empty (a push or a run by hand) means every app.
+      ONLY_APPS: ${{ needs.releases.outputs.apps }}
       # Claimed first, so the longest build doesn't start last.
       FIRST_APPS: photocraft vectorcraft
       BUDGET: "6000"

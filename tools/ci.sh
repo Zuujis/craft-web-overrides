@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The steps of .gitea/workflows/build.yml.
 #
-#   ci.sh releases <dir>       in <dir>, a checkout of main: new=true if storytold released an app (needs GITEA_TOKEN)
+#   ci.sh releases <dir>       in <dir>, a checkout of main: new=true and apps= the released apps (needs GITEA_TOKEN)
 #   ci.sh check                stop at once if this runner lacks a tool, disk, memory or network
 #   ci.sh apps                 list every app and claim this runner's first one (needs GITEA_TOKEN)
 #   ci.sh build <n>            build the app claimed for slot n; an empty slot does nothing
@@ -49,6 +49,7 @@ for app in sorted(json.load(open("overrides.json"))["apps"]):
     print(app, tag, int(manifest.get(app, {}).get("upstream_tag") == tag))')
   seen=$(git ls-remote "$url/$GITHUB_REPOSITORY.git" 'refs/seen/*' | awk '{ print $2 }')
   new=false
+  apps=
   while read -r app tag built; do
     ref=refs/seen/$app/$tag
     if [ "$built" = 1 ] || grep -qxF "$ref" <<<"$seen"; then
@@ -56,9 +57,11 @@ for app in sorted(json.load(open("overrides.json"))["apps"]):
     fi
     echo "$app: new release $tag"
     new=true
+    apps+="$app "
     git push -q "$url/$GITHUB_REPOSITORY.git" "HEAD:$ref"
   done <<<"$latest"
   echo "new=$new" >>"$GITHUB_OUTPUT"
+  echo "apps=${apps% }" >>"$GITHUB_OUTPUT"
   echo "new releases: $new"
 }
 
@@ -109,6 +112,9 @@ choose() {
   : >"$JOB_TMP/apps"
   python3 -I -c 'import json, os
 apps = sorted(json.load(open("overrides.json"))["apps"])
+only = os.environ.get("ONLY_APPS", "").split()
+if only:
+    apps = [a for a in apps if a in only]
 first = [a for a in os.environ.get("FIRST_APPS", "").split() if a in apps]
 for a in first + [a for a in apps if a not in first]:
     print(a)' >"$JOB_TMP/all"
