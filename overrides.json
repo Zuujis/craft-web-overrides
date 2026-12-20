@@ -13,7 +13,7 @@
     "effectcraft": {
       "patches": [
         {
-          "branch": "zuujis-craft/effectcraft:fix/web-0.26",
+          "branch": "zuujis-craft/effectcraft:fix/web-autofix-0.27.0-1fbecb",
           "why": "Safari's WebGPU refuses fxn_median_huang (its 2048-entry histogram is over WebKit's 8192-byte limit on a function's variables), and since every kernel shares one module the whole GPU compositor goes; the histogram now packs 16-bit counts. Also: a second tab restored the first tab's live project and overwrote its session snapshot (one slot per site); only the first tab keeps the session now, and the second says so"
         }
       ]
