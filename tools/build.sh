@@ -35,6 +35,11 @@ export RUSTUP_TOOLCHAIN=$channel
 # A download that stalls fails instead of hanging the whole run.
 export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 
+gitea_auth() { # curl settings that sign in with the read-only token, if there is one
+  [ -z "${CRAFT_READ_TOKEN:-}" ] ||
+    printf 'header = "Authorization: Basic %s"\n' "$(printf 'x-access-token:%s' "$CRAFT_READ_TOKEN" | base64 -w0)"
+}
+
 fetch_commit() { # <repository> <commit> <directory>
   git init -q "$3"
   # The Gitea copy first, GitHub when it lacks the commit.
@@ -75,7 +80,9 @@ if [ -n "${GITEA:-}" ] && [ -f Cargo.lock ]; then
   for repo in $(sed -n 's|^source = "git+https://github.com/storytold/\([A-Za-z0-9_.-]*\)[?#].*|\1|p' Cargo.lock | sed 's|\.git$||' | sort -u); do
     all=1
     for sha in $(sed -n "s|^source = \"git+https://github.com/storytold/${repo//./\\.}\(\.git\)\{0,1\}[?#].*#\([0-9a-f]\{40\}\)\"|\2|p" Cargo.lock | sort -u); do
-      curl -fsS -o /dev/null --max-time 15 "$GITEA/api/v1/repos/zuujis-craft/$repo/git/commits/$sha" 2>/dev/null || { all=; break; }
+      # The header goes in on stdin, so the token is not in the process list.
+      gitea_auth | curl -K - -fsS -o /dev/null --max-time 15 "$GITEA/api/v1/repos/zuujis-craft/$repo/git/commits/$sha" 2>/dev/null ||
+        { all=; break; }
     done
     if [ -z "$all" ]; then
       echo "$repo: from GitHub"

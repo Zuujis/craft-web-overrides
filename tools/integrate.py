@@ -263,8 +263,11 @@ def main():
     print(f"{len(cands)} PRs approved on their head with green CI; not eligible: {dropped}", file=sys.stderr)
 
     work = a.work
+    # Over SSH: the mirror repositories are private.
+    origin = f"git@gitea.zuujis.com:{MIRROR}/{a.app}.git"
     if not os.path.isdir(os.path.join(work, ".git")):
-        run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", f"https://gitea.zuujis.com/{MIRROR}/{a.app}.git", work])
+        run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", origin, work])
+    run(["git", "remote", "set-url", "origin", origin], cwd=work)
     run(["git", "remote", "remove", "upstream"], cwd=work, check=False)
     run(["git", "remote", "add", "upstream", f"https://github.com/{UPSTREAM}/{a.app}.git"], cwd=work)
     # PR heads can need objects only storytold has: let the partial clone fetch missing blobs from it too.

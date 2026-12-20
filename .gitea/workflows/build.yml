@@ -7,7 +7,8 @@
 # Each app is published as soon as it is built, so a failed or killed job loses only the app it was on.
 # No new app is claimed after BUDGET seconds; the next run takes the rest. Plain shell steps only: no `uses:`.
 #
-# Build and Publish are separate steps so the token never sits in the environment of a build, which runs other
+# A build holds one secret, CRAFT_READ_TOKEN, which can only read the zuujis-craft repositories (they are private).
+# Build and Publish are separate steps so the job token never sits in the environment of a build, which runs other
 # people's build scripts. Each Publish runs tools/ci.sh from a fresh checkout of main, with a fresh HOME and
 # no global git config, so nothing a build left in the job's folders runs with the token. There is one
 # Build/Publish pair per slot; `ci.sh apps` fails if there are more apps than slots.
@@ -142,6 +143,7 @@ jobs:
       - name: Build 1
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 1
 
       - name: Publish 1
@@ -159,6 +161,7 @@ jobs:
       - name: Build 2
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 2
 
       - name: Publish 2
@@ -176,6 +179,7 @@ jobs:
       - name: Build 3
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 3
 
       - name: Publish 3
@@ -193,6 +197,7 @@ jobs:
       - name: Build 4
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 4
 
       - name: Publish 4
@@ -210,6 +215,7 @@ jobs:
       - name: Build 5
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 5
 
       - name: Publish 5
@@ -227,6 +233,7 @@ jobs:
       - name: Build 6
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 6
 
       - name: Publish 6
@@ -244,6 +251,7 @@ jobs:
       - name: Build 7
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 7
 
       - name: Publish 7
@@ -261,6 +269,7 @@ jobs:
       - name: Build 8
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 8
 
       - name: Publish 8
@@ -278,6 +287,7 @@ jobs:
       - name: Build 9
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 9
 
       - name: Publish 9
@@ -295,6 +305,7 @@ jobs:
       - name: Build 10
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 10
 
       - name: Publish 10
@@ -312,6 +323,7 @@ jobs:
       - name: Build 11
         env:
           FORCE: ${{ inputs.force }}
+          CRAFT_READ_TOKEN: ${{ secrets.CRAFT_READ_TOKEN }}
         run: bash "$JOB_TMP/repo/tools/ci.sh" build 11
 
       - name: Publish 11

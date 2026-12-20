@@ -135,11 +135,17 @@ for a in first + [a for a in apps if a not in first]:
   claim
 }
 
+# The zuujis-craft repositories are private. CRAFT_READ_TOKEN (an Actions secret) can only read them; builds hold it.
 clean() {
+  local read=(GIT_CONFIG_COUNT=1)
+  if [ -n "${CRAFT_READ_TOKEN:-}" ]; then
+    read=(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=http.https://gitea.zuujis.com/zuujis-craft/.extraHeader
+      "GIT_CONFIG_VALUE_1=Authorization: Basic $(printf 'x-access-token:%s' "$CRAFT_READ_TOKEN" | base64 -w0)")
+  fi
   env -i PATH="$JOB_TMP/bin:$PATH" HOME="$HOME" CARGO_HOME="$CARGO_HOME" RUSTUP_HOME="$RUSTUP_HOME" \
     XDG_CACHE_HOME="$XDG_CACHE_HOME" LANG=C.UTF-8 CARGO_TERM_COLOR=always \
     CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 GITEA=https://gitea.zuujis.com \
-    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://gitea.zuujis.com/zuujis-craft/.insteadOf \
+    "${read[@]}" GIT_CONFIG_KEY_0=url.https://gitea.zuujis.com/zuujis-craft/.insteadOf \
     GIT_CONFIG_VALUE_0=https://github.com/zuujis-craft/ "$@"
 }
 
@@ -161,6 +167,7 @@ build() { # <n>
     # build.sh limits the build and the deferred wasm-opt itself; this only stops a step they don't cover.
     elif ! clean BUILD_MINUTES="$BUILD_MINUTES" OPTIMIZE_MINUTES="$OPTIMIZE_MINUTES" \
       DEFER_WASM_OPT_APPS="${DEFER_WASM_OPT_APPS:-}" DEFER_WASM_OPT_COMMIT="$DEFER_WASM_OPT_COMMIT" \
+      CRAFT_READ_TOKEN="${CRAFT_READ_TOKEN:-}" \
       timeout "$((BUILD_MINUTES + OPTIMIZE_MINUTES + 15))m" tools/build.sh "$app" "$JOB_TMP/src" "$out"; then
       echo "$app" >>"$JOB_TMP/failed"
     fi

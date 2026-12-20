@@ -33,6 +33,7 @@ ROUNDS = 3
 MIN_DISK_GB = 25
 APP = re.compile(r"[a-z]+")
 BRANCH = re.compile(r"zuujis-craft/([a-z-]+):([A-Za-z0-9._/-]+)")
+FORK_URL = re.compile(r"github\.com/zuujis-craft/([A-Za-z0-9_.-]+?)(?:\.git)?(?=[\"?#/\s]|$)", re.M)
 # Files that run code at build time: never edited unless the patch itself does.
 SENSITIVE = re.compile(r"(^|/)(build\.rs|rust-toolchain(\.toml)?|\.cargo/.*|packaging/.*|\.git.*)$")
 
@@ -66,6 +67,7 @@ class Repo:
         if not os.path.isdir(self.git_dir):
             os.makedirs(os.path.dirname(base), exist_ok=True)
             run(["git", "clone", "-q", "--no-checkout", f"--separate-git-dir={self.git_dir}", url, self.work])
+        self("remote", "set-url", "origin", url)  # where it is fetched from can change
         for key, value in (("user.name", "zuujiscom"), ("user.email", "zuujis@gmail.com"), ("core.hooksPath", "/dev/null")):
             self("config", key, value)
         with open(os.path.join(self.git_dir, "info/exclude"), "w") as f:
@@ -192,6 +194,34 @@ def cherry_pick(repo, commit, what, allowed):
     repo("-c", "core.editor=true", "cherry-pick", "--continue")
 
 
+def mirror(name):
+    """A local copy of a zuujis-craft repository, fetched with this Mac's SSH key."""
+    path = os.path.join(STATE, "mirror", name + ".git")
+    if os.path.isdir(path):
+        run(["git", f"--git-dir={path}", "fetch", "-q", "--prune", "origin"])
+    else:
+        run(["git", "clone", "-q", "--mirror", f"{SSH}/{name}.git", path])
+    return path
+
+
+def fork_config(work, libs_merged):
+    """Git settings that point cargo at local copies of the zuujis-craft repositories the app uses: they are
+    private, and the sandbox holds no key."""
+    files = [os.path.join(work, n) for n in ("Cargo.toml", "Cargo.lock")]
+    text = "".join(open(f).read() for f in files if os.path.exists(f))
+    local = {name: mirror(name) for name in sorted(set(FORK_URL.findall(text))) if name not in libs_merged}
+    # A merged library branch isn't pushed yet, so cargo takes it from the local copy.
+    for fork, (lib_repo, branch, _) in libs_merged.items():
+        lib_repo("branch", "-f", branch, "autofix")
+        local[fork] = lib_repo.git_dir
+    pairs = [(f"url.file://{path}.insteadOf", f"https://github.com/zuujis-craft/{name}{suffix}")
+             for name, path in local.items() for suffix in ("", ".git")]
+    env = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for i, (key, value) in enumerate(pairs):
+        env.update({f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value})
+    return env
+
+
 def port(app, tag, patches):
     """A checkout of `tag` with the patches' commits; returns it, and the files they touch."""
     repo = Repo(os.path.join(STATE, "src", app), f"{UPSTREAM}/{app}.git")
@@ -201,7 +231,7 @@ def port(app, tag, patches):
     allowed = {"Cargo.toml", "Cargo.lock"}
     for patch in patches:
         fork, branch = BRANCH.fullmatch(patch["branch"]).groups()
-        head = repo.fetch(f"{GITEA}/zuujis-craft/{fork}.git", branch)
+        head = repo.fetch(f"{SSH}/{fork}.git", branch)
         # Ours only: nothing that upstream's main or any of its releases has.
         commits = repo.out("rev-list", "--reverse", "--no-merges", head, "--not", "origin/main", "--tags").split()
         present = set()
@@ -228,7 +258,7 @@ def update_libs(repo, libs, tag):
                 re.findall(rf'^{name} *=.*storytold/{fork}[^\n]*rev = "([0-9a-f]{{40}})"', tag_manifest, re.M)}
         if not revs:
             continue
-        lib_repo = Repo(os.path.join(STATE, "lib", f"{fork}-{branch.replace('/', '-')}"), f"{GITEA}/zuujis-craft/{fork}.git")
+        lib_repo = Repo(os.path.join(STATE, "lib", f"{fork}-{branch.replace('/', '-')}"), f"{SSH}/{fork}.git")
         lib_repo.reset("HEAD")
         head = lib_repo.fetch("origin", branch)
         lib_repo.reset(head)
@@ -250,13 +280,7 @@ def update_libs(repo, libs, tag):
 
 def verify(app, repo, allowed, libs_merged):
     """Fetch, then build for the web and test the crates the patch touches, offline; Claude fixes errors."""
-    # A merged library branch isn't pushed yet, so cargo takes it from the local copy.
-    extra = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.https://gitea.zuujis.com/zuujis-craft/.insteadOf",
-             "GIT_CONFIG_VALUE_0": "https://github.com/zuujis-craft/"}
-    for i, (fork, (lib_repo, branch, _)) in enumerate(libs_merged.items(), 1):
-        lib_repo("branch", "-f", branch, "autofix")
-        extra.update({"GIT_CONFIG_COUNT": str(i + 1), f"GIT_CONFIG_KEY_{i}": f"url.file://{lib_repo.git_dir}.insteadOf",
-                      f"GIT_CONFIG_VALUE_{i}": f"https://github.com/zuujis-craft/{fork}"})
+    extra = fork_config(repo.work, libs_merged)
     packages = set()
     for name in allowed:
         parts = name.split("/")
@@ -308,7 +332,7 @@ def signature(app, tag, patches, libs):
     heads = []
     for item in [*patches, *libs.values()]:
         fork, branch = BRANCH.fullmatch(item["branch"]).groups()
-        heads.append(run(["git", "ls-remote", f"{GITEA}/zuujis-craft/{fork}.git", f"refs/heads/{branch}"]).stdout[:40])
+        heads.append(run(["git", "ls-remote", f"{SSH}/{fork}.git", f"refs/heads/{branch}"]).stdout[:40])
     return hashlib.sha256(json.dumps([app, tag, heads]).encode()).hexdigest()[:10]
 
 
@@ -361,7 +385,7 @@ def already_ported(app, tag, patches, tried):
     repo("fetch", "-q", "--tags", "origin", "main")
     for patch in patches:
         fork, branch = BRANCH.fullmatch(patch["branch"]).groups()
-        if not repo.contains(tag, repo.fetch(f"{GITEA}/zuujis-craft/{fork}.git", branch)):
+        if not repo.contains(tag, repo.fetch(f"{SSH}/{fork}.git", branch)):
             return False
     published = tried.get(f"published:{app}:{tag}", 0)
     if time.time() - published > 4 * 3600 and f"stuck:{app}:{tag}" not in tried:
