@@ -1,0 +1,286 @@
+diff --git a/apps/effectcraft-web/src/app.rs b/apps/effectcraft-web/src/app.rs
+index 5851d4ee432dc8f5e4823ab720724668a863380a..e1008bd81dc3545e3946479a66291d6d31d10e09 100644
+--- a/apps/effectcraft-web/src/app.rs
++++ b/apps/effectcraft-web/src/app.rs
+@@ -264,6 +264,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+     // Monotonic (performance.now) rather than the wall clock: a system-time jump must not turn
+     // the storage-load report negative or huge.
+     let t0 = web_time::Instant::now();
++    let primary = persist::claim_session().await;
+     let stored = match persist::load(&query_value("storage").unwrap_or_default()).await {
+         Ok(n) => n,
+         Err(e) => {
+@@ -315,7 +316,8 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+                 session.load_settings();
+                 // Scripts in Scripts/Startup run before a project opens.
+                 let _ = session.execute("file.runStartupScripts", json!({}));
+-                let recovery = session.begin_recovery();
++                // A second tab leaves the first tab's crash sentinel and session snapshot alone.
++                let recovery = if primary { session.begin_recovery() } else { None };
+                 // `?empty`: a blank project; `?demo`: the demo project; otherwise what the config's
+                 // `startup` says (default: the last visit's project, the demo on a first visit).
+                 let demo = query_flag("demo");
+@@ -334,6 +336,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+                 let mut app = EffectcraftApp::new(session);
+                 app.set_gpu_failure_bridge(gpu_failures);
+                 app.ui.start_screen = home;
++                if !primary {
++                    app.ui.status =
++                        "EffectCraft is open in another tab: this tab does not save or restore the session, so reloading it starts fresh. Save projects with File ▸ Save.".into();
++                }
+                 if let Some(r) = recovery.filter(|r| !restored && r.autosave.is_some()) {
+                     app.offer_recovery(r);
+                 }
+diff --git a/apps/effectcraft-web/src/persist.rs b/apps/effectcraft-web/src/persist.rs
+index 811101992c478040bc58bf5adb114dd00280d439..7a15dd308a37dbbcff16b446103d17fdb8beb15e 100644
+--- a/apps/effectcraft-web/src/persist.rs
++++ b/apps/effectcraft-web/src/persist.rs
+@@ -56,6 +56,43 @@ thread_local! {
+     static RETRY_PENDING: Cell<bool> = const { Cell::new(false) };
+     static SNAP: Cell<(u64, f64)> = const { Cell::new((u64::MAX, 0.0)) };
+     static LAST_META: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
++    /// This tab owns the session snapshot ([`claim_session`]).
++    static PRIMARY: Cell<bool> = const { Cell::new(true) };
++}
++
++/// Whether this tab keeps the session snapshot: the snapshot is one entry per site, so a second
++/// tab writing it would replace the first tab's project, and would open the first tab's live
++/// project when it started.
++pub fn is_primary() -> bool {
++    PRIMARY.with(|p| p.get())
++}
++
++/// Take the site's session lock (a Web Lock held for the life of the page) → whether this tab got
++/// it. Browsers without Web Locks leave every tab primary, as before.
++pub async fn claim_session() -> bool {
++    let Some(locks) = web_sys::window().and_then(|w| js_sys::Reflect::get(&w.navigator(), &"locks".into()).ok()).filter(JsValue::is_object) else {
++        return true;
++    };
++    let Some(request) = js_sys::Reflect::get(&locks, &"request".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else {
++        return true;
++    };
++    let options = js_sys::Object::new();
++    let _ = js_sys::Reflect::set(&options, &"ifAvailable".into(), &true.into());
++    // The callback gets the lock, or null when another tab holds it. A lock stays held until the
++    // promise the callback returns settles: this one never does, so it lasts until the page goes.
++    let got = js_sys::Promise::new(&mut |resolve, _| {
++        let answer = resolve.clone();
++        let callback = Closure::once_into_js(move |lock: JsValue| {
++            let _ = answer.call1(&JsValue::NULL, &JsValue::from_bool(!lock.is_null()));
++            if lock.is_null() { js_sys::Promise::resolve(&JsValue::NULL) } else { js_sys::Promise::new(&mut |_, _| {}) }
++        });
++        if request.call3(&locks, &"effectcraft.session".into(), &options, &callback).is_err() {
++            let _ = resolve.call1(&JsValue::NULL, &JsValue::TRUE);
++        }
++    });
++    let primary = JsFuture::from(got).await.ok().and_then(|v| v.as_bool()).unwrap_or(true);
++    PRIMARY.with(|p| p.set(primary));
++    primary
+ }
+ 
+ /// Promise callbacks waiting on a flush: (resolve, reject).
+@@ -252,6 +289,9 @@ pub fn config() -> WebConfig {
+ /// Record the open project and editor state when they changed (checked at most every
+ /// `min_secs`).
+ pub fn snapshot(s: &Session, now: f64, min_secs: f64) {
++    if !is_primary() {
++        return;
++    }
+     let (rev, at) = SNAP.with(|c| c.get());
+     if now - at < min_secs {
+         return;
+@@ -273,6 +313,9 @@ pub fn snapshot(s: &Session, now: f64, min_secs: f64) {
+ 
+ /// Reopen the last visit's project and editor state. Returns whether there was one.
+ pub fn restore(s: &mut Session) -> bool {
++    if !is_primary() {
++        return false;
++    }
+     let c = config();
+     let (Some(json), Some(meta)) = (c.read(SNAPSHOT), c.read(SNAPSHOT_META)) else { return false };
+     let (meta, problem) = SnapshotMeta::parse(&meta);
+diff --git a/crates/gpu/src/fx_noise.rs b/crates/gpu/src/fx_noise.rs
+index d8a8c80f2ca41dc64c9d491fb70f4256f3b110b7..6e6882285a7f3fbef66a1ad0b4eb17b64654f9ec 100644
+--- a/crates/gpu/src/fx_noise.rs
++++ b/crates/gpu/src/fx_noise.rs
+@@ -55,6 +55,10 @@ pub(crate) const IDS: &[&str] = effectcraft_effects::gpu_ids::NOISE;
+ /// not its square.
+ pub(crate) const MEDIAN_BISECT_R: usize = 4;
+ 
++/// Largest radius [`MedianKernel::Private64`] takes: its histogram keeps 16-bit counts, and a
++/// window holds (2r + 1)² of them. Larger radii render on the CPU.
++pub(crate) const MEDIAN_HUANG_MAX_R: usize = 127;
++
+ /// Physical GPUs retain the original parallel private histogram. Software Vulkan
+ /// uses bounded workgroup storage to avoid its expensive first-use private-array
+ /// lowering. This trades some warmed software throughput for bounded first use.
+@@ -175,16 +179,20 @@ pub(crate) fn fractal(e: &mut Enc, ctx: &EffectCtx, b: GBuf, turbulent: bool) ->
+ 
+ // Median family (noise.rs, noise2.rs)
+ 
+-/// noise::median_image (of the straight colour with alpha 1 when `straight`).
+-pub(crate) fn median_image(e: &mut Enc, img: &GpuImage, r: usize, straight: bool) -> GpuImage {
++/// noise::median_image (of the straight colour with alpha 1 when `straight`); `None` above
++/// [`MEDIAN_HUANG_MAX_R`] with the private-histogram kernel.
++pub(crate) fn median_image(e: &mut Enc, img: &GpuImage, r: usize, straight: bool) -> Option<GpuImage> {
+     // As on the CPU: the window's radius is capped, so its first fill stays bounded.
+     let r = r.min(effectcraft_effects::MEDIAN_MAX_RADIUS);
++    if r > MEDIAN_HUANG_MAX_R && e.g.median_kernel == MedianKernel::Private64 {
++        return None;
++    }
+     let q = kernel(e, "fxn_quant", &with_u0([straight as u32, 0, 0, 0]), img, None, None);
+     // Preserve the CPU's rounded level / 511 values before the strict Dust & Scratches
+     // threshold. GPU division (even residual-corrected) may differ by one ulp.
+     let levels = e.data(&(0..512).map(|level| level as f32 / 511.0).collect::<Vec<_>>());
+     if r <= MEDIAN_BISECT_R {
+-        return kernel(e, "fxn_median", &with_u0([r as u32, 0, 0, 0]), &q, None, Some(&levels));
++        return Some(kernel(e, "fxn_median", &with_u0([r as u32, 0, 0, 0]), &q, None, Some(&levels)));
+     }
+     // Segments long enough that filling the first window (2r + 1)² costs about as much as
+     // sliding along the rest.
+@@ -192,7 +200,7 @@ pub(crate) fn median_image(e: &mut Enc, img: &GpuImage, r: usize, straight: bool
+     let out = e.scratch(q.width, q.height);
+     let groups = (q.height.div_ceil(e.g.median_kernel.rows_per_workgroup()), q.width.div_ceil(seg));
+     e.dispatch("fxn_median_huang", &with_u0([r as u32, seg, 0, 0]), crate::context::KernelImages { src: &q, aux: None, out: &out }, Some(&levels), groups);
+-    out
++    Some(out)
+ }
+ 
+ fn median(e: &mut Enc, id: &str, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -208,7 +216,7 @@ fn median(e: &mut Enc, id: &str, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+         "ec.noise.dustscratches" => (1, ctx.params.b("operateOnAlpha"), false),
+         _ => (0, ctx.params.b("operateOnAlpha"), false),
+     };
+-    let m = median_image(e, &b.img, r, straight);
++    let m = median_image(e, &b.img, r, straight)?;
+     let mut p = with_u0([mode, on_alpha as u32, 0, 0]);
+     if mode == 1 {
+         p.f[0][0] = ctx.params.f("threshold") as f32 / 255.0;
+diff --git a/crates/gpu/src/fx_vr.rs b/crates/gpu/src/fx_vr.rs
+index 6eb84dbcb2e427567b607c804c702078dd496b3e..aad424423eda073c7b98e81f6e46a0cd405c9f3e 100644
+--- a/crates/gpu/src/fx_vr.rs
++++ b/crates/gpu/src/fx_vr.rs
+@@ -248,7 +248,7 @@ fn denoise(e: &mut Enc, ctx: &EffectCtx, b: &GBuf) -> Option<GpuImage> {
+     let r = ((1.0 + level * 4.0) * b.scale).max(1.0) as usize;
+     if pr.e("noiseType") == 1 {
+         let mr = ((level * 3.0 * b.scale).round() as usize).max(1);
+-        return per_eye(e, &b.img, layout(ctx), |e, img, _| Some(crate::fx_noise::median_image(e, img, mr, false)));
++        return per_eye(e, &b.img, layout(ctx), |e, img, _| crate::fx_noise::median_image(e, img, mr, false));
+     }
+     let eps = (level * level * 0.02) as f32;
+     let detail = (pr.f("detail") / 100.0).clamp(0.0, 1.0) as f32;
+diff --git a/crates/gpu/src/shaders/median_private.wgsl b/crates/gpu/src/shaders/median_private.wgsl
+index 5b3afefe4284ad5388f0d99e14641ecf7b44ce33..8b675f7eade1d82a2b4508c8453d2b72fc2a535c 100644
+--- a/crates/gpu/src/shaders/median_private.wgsl
++++ b/crates/gpu/src/shaders/median_private.wgsl
+@@ -4,6 +4,9 @@
+ // leaving, add the one entering) and moves each channel's median by the counts below it.
+ // u[0] = (r, segment length); dispatched over (rows, segments) with 64 × 1 workgroups.
+ // data = the 512 CPU-rounded level / 511 values.
++// The histogram packs two 16-bit counts per u32 (bin i is the (i & 1) half of word i >> 1): a
++// count is at most (2r + 1)², which fits for r <= MEDIAN_HUANG_MAX_R (fx_noise.rs), and a plain
++// array<u32, 2048> is 8 KB, over WebKit's 8192-byte limit on a function's variables.
+ @compute @workgroup_size(64, 1)
+ fn fxn_median_huang(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let dims = out_dims();
+@@ -16,14 +19,14 @@ fn fxn_median_huang(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let x1 = min(x0 + seg, dims.x);
+     let r = i32(P.u[0].x);
+     let half = u32((2 * r + 1) * (2 * r + 1) / 2);
+-    var hist: array<u32, 2048>;
++    var hist: array<u32, 1024>;
+     for (var dy = -r; dy <= r; dy++) {
+         for (var dx = -r; dx <= r; dx++) {
+             let v = vec4<u32>(tex_get_clamped(src, x0 + dx, y + dy));
+-            hist[v.x] += 1u;
+-            hist[512u + v.y] += 1u;
+-            hist[1024u + v.z] += 1u;
+-            hist[1536u + v.w] += 1u;
++            for (var c = 0u; c < 4u; c++) {
++                let i = c * 512u + v[c];
++                hist[i >> 1u] += 1u << ((i & 1u) * 16u);
++            }
+         }
+     }
+     // Per channel: the median level and the count of values below it.
+@@ -35,11 +38,13 @@ fn fxn_median_huang(@builtin(global_invocation_id) gid: vec3<u32>) {
+                 let o = vec4<u32>(tex_get_clamped(src, x - 1 - r, y + dy));
+                 let n = vec4<u32>(tex_get_clamped(src, x + r, y + dy));
+                 for (var c = 0u; c < 4u; c++) {
+-                    hist[c * 512u + o[c]] -= 1u;
++                    let io = c * 512u + o[c];
++                    hist[io >> 1u] -= 1u << ((io & 1u) * 16u);
+                     if (o[c] < med[c]) {
+                         lt[c] -= 1u;
+                     }
+-                    hist[c * 512u + n[c]] += 1u;
++                    let i_n = c * 512u + n[c];
++                    hist[i_n >> 1u] += 1u << ((i_n & 1u) * 16u);
+                     if (n[c] < med[c]) {
+                         lt[c] += 1u;
+                     }
+@@ -50,10 +55,16 @@ fn fxn_median_huang(@builtin(global_invocation_id) gid: vec3<u32>) {
+             let base = c * 512u;
+             while (lt[c] > half) {
+                 med[c] -= 1u;
+-                lt[c] -= hist[base + med[c]];
++                let i = base + med[c];
++                lt[c] -= (hist[i >> 1u] >> ((i & 1u) * 16u)) & 0xffffu;
+             }
+-            while (lt[c] + hist[base + med[c]] <= half) {
+-                lt[c] += hist[base + med[c]];
++            loop {
++                let i = base + med[c];
++                let count = (hist[i >> 1u] >> ((i & 1u) * 16u)) & 0xffffu;
++                if (lt[c] + count > half) {
++                    break;
++                }
++                lt[c] += count;
+                 med[c] += 1u;
+             }
+         }
+diff --git a/crates/gpu/src/tests/fx_noise.rs b/crates/gpu/src/tests/fx_noise.rs
+index a8c60499b6ba7d3786ec3a2b8c29eeb9b006c540..b0bddd172091f8b7d8e271bcb6b014fdaa455c2c 100644
+--- a/crates/gpu/src/tests/fx_noise.rs
++++ b/crates/gpu/src/tests/fx_noise.rs
+@@ -310,7 +310,7 @@ fn median_levels_match_cpu_division() {
+         // the bisection and sliding-histogram kernels at every quantised level.
+         let mut enc = crate::context::Enc::new(&g.ctx);
+         let started = std::time::Instant::now();
+-        let median = crate::fx_noise::median_image(&mut enc, &input, radius, false);
++        let median = crate::fx_noise::median_image(&mut enc, &input, radius, false).unwrap();
+         let actual = enc.download(&median).unwrap_or_else(|| {
+             panic!(
+                 "median download radius {radius}; elapsed={:?}, health={:?}, unavailable={:?}, transfers={:?}",
+@@ -326,6 +326,31 @@ fn median_levels_match_cpu_division() {
+     }
+ }
+ 
++#[test]
++fn median_histogram_counts_reach_the_largest_gpu_radius() {
++    let Some(g) = crate::tests::gpu() else { return };
++    // One level everywhere: every window holds (2r + 1)² = 65025 equal values at r = 127, the
++    // most a packed 16-bit histogram count can be asked to hold. Two neighbouring levels share
++    // a word, so an overflow would also corrupt the other one. Larger radii go to the CPU.
++    if g.ctx.median_kernel != crate::fx_noise::MedianKernel::Private64 {
++        return;
++    }
++    let r = crate::fx_noise::MEDIAN_HUANG_MAX_R;
++    for value in [200.0 / 511.0, 201.0 / 511.0] {
++        let mut image = effectcraft_raster::Image::new(300, 3);
++        for pixel in image.data.iter_mut() {
++            *pixel = [value, value, value, 1.0];
++        }
++        let input = g.ctx.upload_image(&image).unwrap();
++        let mut enc = crate::context::Enc::new(&g.ctx);
++        let median = crate::fx_noise::median_image(&mut enc, &input, r, false).unwrap();
++        let actual = enc.download(&median).unwrap();
++        assert!(actual.data.iter().all(|p| *p == [value, value, value, 1.0]), "value {value}");
++        let mut enc = crate::context::Enc::new(&g.ctx);
++        assert!(crate::fx_noise::median_image(&mut enc, &input, r + 1, false).is_none());
++    }
++}
++
+ #[test]
+ fn dust_strict_threshold_boundaries() {
+     let Some(g) = crate::tests::gpu() else { return };

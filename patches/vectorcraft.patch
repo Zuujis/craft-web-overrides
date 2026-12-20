@@ -1,0 +1,491 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 89a0c44bd3bddf000eff0ff55bec49d39272c92e..101808b04d41f3d6306b1eeaa582feac27502611 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2594,6 +2594,18 @@ dependencies = [
+  "web-sys",
+ ]
+ 
++[[package]]
++name = "craft-web-recovery"
++version = "0.1.0"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-recovery#fd0185e93481032512b73a87c836ff3fa7b8c2b6"
++dependencies = [
++ "js-sys",
++ "log",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "web-sys",
++]
++
+ [[package]]
+ name = "craft-win32"
+ version = "0.1.0"
+@@ -9158,6 +9170,7 @@ dependencies = [
+  "craft",
+  "craft-web-api",
+  "craft-web-host",
++ "craft-web-recovery",
+  "eframe",
+  "egui",
+  "egui_extras",
+diff --git a/apps/vectorcraft-web/Cargo.toml b/apps/vectorcraft-web/Cargo.toml
+index 0eec71729ef701b10f588fc84b2e05b500ff0e96..2894a31d21406f53fb27eda1248decb33a2d7687 100644
+--- a/apps/vectorcraft-web/Cargo.toml
++++ b/apps/vectorcraft-web/Cargo.toml
+@@ -33,8 +33,10 @@ craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "a43633
+ # in, saves out, unsaved changes; `host`.
+ craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "a4363336e19f4bdace98c2a4ea05e420e02ebe1c", version = "0.1.0" }
+ 
++# Data Recovery's IndexedDB map (craft-libs).
++craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }
+ wasm-bindgen = "0.2"
+ serde_json = { workspace = true }
+ wasm-bindgen-futures = "0.4"
+ js-sys = "0.3"
+-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlInputElement", "KeyboardEvent", "HtmlIFrameElement", "HtmlAnchorElement", "Blob", "BlobPropertyBag", "ClipboardEvent", "DataTransfer", "File", "FileList", "Url", "Location", "CssStyleDeclaration", "Event", "EventTarget", "MouseEvent", "PointerEvent", "TouchEvent", "AddEventListenerOptions", "DomRect", "DragEvent", "Storage", "Navigator", "RequestInit", "Response", "AbortController", "AbortSignal", "Node", "Worker", "MessageEvent", "ErrorEvent", "Performance"] }
++web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlInputElement", "KeyboardEvent", "HtmlIFrameElement", "HtmlAnchorElement", "Blob", "BlobPropertyBag", "ClipboardEvent", "DataTransfer", "File", "FileList", "Url", "Location", "CssStyleDeclaration", "Event", "EventTarget", "BeforeUnloadEvent", "MouseEvent", "PointerEvent", "TouchEvent", "AddEventListenerOptions", "DomRect", "DragEvent", "Storage", "Navigator", "RequestInit", "Response", "AbortController", "AbortSignal", "Node", "Worker", "MessageEvent", "ErrorEvent", "Performance"] }
+diff --git a/apps/vectorcraft-web/src/browser_store.rs b/apps/vectorcraft-web/src/browser_store.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1ce650df3d52a51010d9ddd1c3357f415c5192e
+--- /dev/null
++++ b/apps/vectorcraft-web/src/browser_store.rs
+@@ -0,0 +1,138 @@
++//! Data Recovery's store on the web: IndexedDB (through craft-libs' `craft-web-recovery` map),
++//! which holds far more than the 5 MB of local storage that all of the site's apps shared.
++//!
++//! The engine's [`RecoveryStore`] is synchronous, IndexedDB is not. So the store works on an
++//! in-memory copy of the entries, read once at startup ([`BrowserStore::open`], before the first
++//! frame, which looks for copies a crash left behind); every change updates the copy at once and
++//! is queued for IndexedDB, which commits in the background and in order. A write that failed (a
++//! full disk) is reported by the next call that writes. Other tabs announce what they put or
++//! deleted, so a copy another tab restored or discarded is gone here too, and an area another tab
++//! just took is never picked for a new one.
++//!
++//! No locks: each tab holds its area with a Web Lock named after it ([`WebLocks`]), which a tab
++//! whose timers are paused in the background keeps, and with a heartbeat where the browser has no
++//! Web Locks.
++
++use std::cell::RefCell;
++use std::collections::{BTreeMap, BTreeSet};
++
++use craft_web_recovery::{ForeignChange, Kv};
++use vectorcraft_engine::cmd::recovery::{Hold, RecoveryStore};
++
++use crate::locks::WebLocks;
++
++/// The Web Locks' names start with it, and so did the local-storage entries older versions kept.
++pub const RECOVERY_PREFIX: &str = "vectorcraft-recovery/";
++const DATABASE: &str = "vectorcraft.recovery";
++
++thread_local! {
++    /// Every entry (`<area>/<name>`) as this tab knows it.
++    static ENTRIES: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
++    /// Entries other tabs stored after this one started: their names only.
++    static FOREIGN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
++    /// The IndexedDB connection (wasm runs on one thread), or why there is none.
++    static KV: RefCell<Option<Result<Kv, String>>> = const { RefCell::new(None) };
++}
++
++#[derive(Clone)]
++pub struct BrowserStore {
++    locks: Option<WebLocks>,
++}
++
++impl BrowserStore {
++    pub async fn open(locks: Option<WebLocks>) -> Self {
++        let kv = match craft_web_recovery::open_kv(DATABASE, |change| match change {
++            ForeignChange::Put(name) => FOREIGN.with(|f| {
++                f.borrow_mut().insert(name);
++            }),
++            ForeignChange::Delete(name) => {
++                ENTRIES.with(|e| e.borrow_mut().remove(&name));
++                FOREIGN.with(|f| f.borrow_mut().remove(&name));
++            }
++        })
++        .await
++        {
++            Ok((kv, entries)) => {
++                ENTRIES.with(|e| e.borrow_mut().extend(entries));
++                Ok(kv)
++            }
++            Err(e) => {
++                log::warn!("Data Recovery has no browser storage: {e}");
++                Err(e)
++            }
++        };
++        KV.with(|k| *k.borrow_mut() = Some(kv));
++        let store = Self { locks };
++        store.migrate_local_storage();
++        store
++    }
++
++    /// Copies older versions kept in local storage move to IndexedDB (and leave local storage).
++    fn migrate_local_storage(&self) {
++        let Ok(kv) = Self::kv() else { return };
++        let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else { return };
++        let len = storage.length().unwrap_or(0);
++        let keys: Vec<String> = (0..len).filter_map(|i| storage.key(i).ok().flatten()).filter(|k| k.starts_with(RECOVERY_PREFIX)).collect();
++        for key in keys {
++            let name = key[RECOVERY_PREFIX.len()..].to_string();
++            if let Some(bytes) = storage.get_item(&key).ok().flatten().and_then(|t| vectorcraft_format::base64_decode(&t)) {
++                ENTRIES.with(|e| e.borrow_mut().insert(name.clone(), bytes.clone()));
++                kv.put(&name, &bytes);
++            }
++            let _ = storage.remove_item(&key);
++        }
++    }
++
++    fn kv() -> Result<Kv, String> {
++        KV.with(|k| match &*k.borrow() {
++            Some(Ok(kv)) => Ok(kv.clone()),
++            Some(Err(e)) => Err(format!("browser storage is unavailable: {e}")),
++            None => Err("browser storage is not open".into()),
++        })
++    }
++}
++
++impl RecoveryStore for BrowserStore {
++    fn list(&self) -> Result<Vec<String>, String> {
++        Ok(ENTRIES.with(|e| e.borrow().keys().cloned().collect()))
++    }
++    /// Also the areas other tabs took since this one started, so two tabs opened in the same
++    /// second never pick the same name.
++    fn areas(&self) -> Result<Vec<String>, String> {
++        let mut areas: BTreeSet<String> = ENTRIES.with(|e| e.borrow().keys().filter_map(|n| n.split_once('/').map(|(a, _)| a.to_string())).collect());
++        FOREIGN.with(|f| areas.extend(f.borrow().iter().filter_map(|n| n.split_once('/').map(|(a, _)| a.to_string()))));
++        Ok(areas.into_iter().collect())
++    }
++    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
++        ENTRIES.with(|e| e.borrow().get(name).cloned()).ok_or_else(|| format!("{name}: no such recovery entry"))
++    }
++    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
++        let kv = Self::kv()?;
++        if let Some(e) = kv.take_error() {
++            return Err(format!("browser storage is full or turned off: {e}"));
++        }
++        ENTRIES.with(|e| e.borrow_mut().insert(name.to_string(), bytes.to_vec()));
++        kv.put(name, bytes);
++        Ok(())
++    }
++    fn remove(&self, name: &str) -> Result<(), String> {
++        ENTRIES.with(|e| e.borrow_mut().remove(name));
++        FOREIGN.with(|f| f.borrow_mut().remove(name));
++        if let Ok(kv) = Self::kv() {
++            kv.delete(name);
++        }
++        Ok(())
++    }
++    fn location(&self) -> String {
++        "browser storage".into()
++    }
++    fn now(&self) -> Option<i64> {
++        Some((js_sys::Date::now() / 1000.0) as i64)
++    }
++    fn announce(&self, area: &str) -> Option<Hold> {
++        self.locks.as_ref()?.hold(area)
++    }
++    fn announced(&self, area: &str) -> Option<bool> {
++        self.locks.as_ref().map(|l| l.held(area))
++    }
++}
+diff --git a/apps/vectorcraft-web/src/locks.rs b/apps/vectorcraft-web/src/locks.rs
+index 4740b38d51e8a650151b03f5c15f973985919581..c1fcc0f2140d7dd69537403aa039d34bf7bed22f 100644
+--- a/apps/vectorcraft-web/src/locks.rs
++++ b/apps/vectorcraft-web/src/locks.rs
+@@ -53,11 +53,11 @@ thread_local! {
+ #[derive(Clone)]
+ pub struct WebLocks {
+     prefix: &'static str,
+-    /// The areas whose locks were held at the last snapshot, and when it was asked for (ms on
++    /// The areas whose locks were held at the last snapshot, and when it was asked for: first (ms on
+     /// [`craft::platform::clock::monotonic_ms`]'s monotonic clock, which a change to the system clock does
+-    /// not move). `navigator.locks.query()` is asynchronous, so the snapshot is refreshed every
++    /// not move), then by the wall clock, which area names are written in. `navigator.locks.query()` is asynchronous, so the snapshot is refreshed every
+     /// [`REFRESH_MS`] and read from here.
+-    seen: Arc<Mutex<(f64, BTreeSet<String>)>>,
++    seen: Arc<Mutex<(f64, f64, BTreeSet<String>)>>,
+ }
+ 
+ /// `navigator.locks`, if the browser has it here.
+@@ -78,7 +78,7 @@ impl WebLocks {
+     /// The page's Web Locks with a first snapshot of them, kept fresh from then on; `None` when
+     /// the browser has none or won't say which are held (heartbeats alone decide then).
+     pub async fn start(prefix: &'static str) -> Option<Self> {
+-        let locks = Self { prefix, seen: Arc::new(Mutex::new((f64::NEG_INFINITY, BTreeSet::new()))) };
++        let locks = Self { prefix, seen: Arc::new(Mutex::new((f64::NEG_INFINITY, 0.0, BTreeSet::new()))) };
+         locks.refresh().await?;
+         let again = locks.clone();
+         let tick = Closure::<dyn FnMut()>::new(move || {
+@@ -98,6 +98,7 @@ impl WebLocks {
+     async fn refresh(&self) -> Option<()> {
+         let m = manager()?;
+         let asked = craft::platform::clock::monotonic_ms();
++        let asked_wall = js_sys::Date::now();
+         let query: Promise = method(&m, "query")?.call0(&m).ok()?.dyn_into().ok()?;
+         let snapshot = wasm_bindgen_futures::JsFuture::from(query).await.ok()?;
+         let held = js_sys::Array::from(&Reflect::get(&snapshot, &"held".into()).ok()?);
+@@ -106,14 +107,23 @@ impl WebLocks {
+             .filter_map(|l| Reflect::get(&l, &"name".into()).ok()?.as_string())
+             .filter_map(|n| n.strip_prefix(self.prefix).map(str::to_string))
+             .collect();
+-        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = (asked, areas);
++        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = (asked, asked_wall, areas);
+         Some(())
+     }
+ 
+-    /// Does a tab hold `area`'s lock? Yes when the last snapshot is too old to tell.
++    /// Does a tab hold `area`'s lock? Yes when the last snapshot is too old to tell, or the area
++    /// is newer than it (an area is named `<Unix seconds>-<n>` after its creation, and its tab
++    /// takes the lock then): the snapshot can't have seen that one. Any other area missing from a
++    /// fresh snapshot is gone, however recent its heartbeat: a reloaded or crashed tab's copies
++    /// are offered at once.
+     pub fn held(&self, area: &str) -> bool {
+         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+-        !trusted(seen.0, craft::platform::clock::monotonic_ms()) || seen.1.contains(area)
++        if !trusted(seen.0, craft::platform::clock::monotonic_ms()) || seen.2.contains(area) {
++            return true;
++        }
++        let created = area.split('-').next().and_then(|s| s.parse::<f64>().ok());
++        // A second of slack for the rounding of the area's name.
++        created.is_none_or(|secs| secs * 1000.0 + 1000.0 > seen.1)
+     }
+ 
+     /// Hold `area`'s lock until the returned hold is dropped (or the page goes).
+diff --git a/apps/vectorcraft-web/src/main.rs b/apps/vectorcraft-web/src/main.rs
+index 31254520c7755db7e338f4dc0513865e5b18a463..a8a8e837ba209dee9ce9fb4679e4a083c205a7b4 100644
+--- a/apps/vectorcraft-web/src/main.rs
++++ b/apps/vectorcraft-web/src/main.rs
+@@ -35,6 +35,8 @@ mod host;
+ mod keys;
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod locks;
++#[cfg(target_arch = "wasm32")]
++mod browser_store;
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod pencil;
+ #[cfg(target_arch = "wasm32")]
+diff --git a/apps/vectorcraft-web/src/web.rs b/apps/vectorcraft-web/src/web.rs
+index 3597c06f73dbf1da8afd2315a5f327d239537c7c..bb3257e41478c5176a379640e3102907927f1c87 100644
+--- a/apps/vectorcraft-web/src/web.rs
++++ b/apps/vectorcraft-web/src/web.rs
+@@ -14,7 +14,7 @@ use craft::window::system::SystemWindows;
+ use vectorcraft_engine::Session;
+ use vectorcraft_engine::cmd::clipboard::{FILE_HEAD, Flavour, PASTE_ORDER, file_flavour, is_address};
+ use vectorcraft_engine::cmd::fileio;
+-use vectorcraft_engine::cmd::recovery::{self, Hold, RecoveryStore};
++use vectorcraft_engine::cmd::recovery;
+ use vectorcraft_ui_egui::graphics::GraphicsLoss;
+ use vectorcraft_ui_egui::i18n;
+ use vectorcraft_ui_egui::place::{DropTarget, PlaceArrival, PlaceInbox};
+@@ -22,6 +22,7 @@ use vectorcraft_ui_egui::print::{PrintJob, PrintService, Printer};
+ use vectorcraft_ui_egui::{Services, VectorcraftApp};
+ use wasm_bindgen::JsCast as _;
+ 
++use crate::browser_store::{BrowserStore, RECOVERY_PREFIX};
+ use crate::file_drops::{DragPosition, DropBatch, FileDrops};
+ use crate::locks::WebLocks;
+ use crate::pencil::SharedPointers;
+@@ -77,15 +78,39 @@ struct Host {
+     ctx: crate::keys::ContextSlot,
+     /// The page's Web Locks for Data Recovery, started once before the first frame: a graphics
+     /// restart keeps them, so the tab stays the owner of its recovery area.
+-    locks: Option<WebLocks>,
++    store: BrowserStore,
+     /// Graphics restarts so far.
+     restarts: u32,
+     /// The page hosting the app, when it is hosted (`crate::host`).
+     bridge: Option<crate::host::Bridge>,
+ }
+ 
++thread_local! {
++    /// Some open document has changes that aren't saved: leaving the page asks first.
++    static UNSAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Ask "Leave site?" when the page is closed or reloaded with unsaved changes. The recovery
++/// copies make a lost page recoverable, but a reload the user didn't mean is better asked about.
++fn guard_unload() {
++    let Some(window) = web_sys::window() else { return };
++    let on_unload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::BeforeUnloadEvent)>::new(move |e: web_sys::BeforeUnloadEvent| {
++        if UNSAVED.with(std::cell::Cell::get) {
++            e.prevent_default();
++            // Older browsers ask only when returnValue is set.
++            e.set_return_value("unsaved changes");
++        }
++    });
++    if let Err(e) = window.add_event_listener_with_callback("beforeunload", on_unload.as_ref().unchecked_ref()) {
++        log::error!("no unsaved-changes guard: {e:?}");
++    }
++    // The listener lives as long as the page.
++    on_unload.forget();
++}
++
+ pub fn start() {
+     eframe::WebLogger::init(log::LevelFilter::Info).ok();
++    guard_unload();
+     let Some(canvas) = element(CANVAS_ID).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok()) else {
+         log::error!("missing <canvas id=\"{CANVAS_ID}\">");
+         return;
+@@ -93,7 +118,7 @@ pub fn start() {
+     detect_language();
+     wasm_bindgen_futures::spawn_local(async move {
+         // Before the first frame, which looks for copies a crash left behind.
+-        let locks = WebLocks::start(RECOVERY_PREFIX).await;
++        let store = BrowserStore::open(WebLocks::start(RECOVERY_PREFIX).await).await;
+         // Fallback fonts the first frame needs (Noto Sans Arabic), fetched while the loading text
+         // shows; the rest load in the background once the app runs.
+         crate::fonts::load_startup_fonts().await;
+@@ -109,7 +134,7 @@ pub fn start() {
+             reads: ReadBudget::default(),
+             pointers: SharedPointers::default(),
+             ctx: crate::keys::ContextSlot::default(),
+-            locks,
++            store,
+             restarts: 0,
+             bridge,
+         };
+@@ -160,7 +185,7 @@ async fn run(host: Host, canvas: web_sys::HtmlCanvasElement, moving: Option<Movi
+                 }
+                 // PLAN: assumed `SharedPointers::pen(&self) -> PenSource` (shell-w13's `pencil.rs`), in place of `stylus()`.
+                 let pen = host.pointers.borrow().pen();
+-                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), host.locks.clone(), ctx.clone());
++                let mut services = services(host.inbox.clone(), host.place_inbox.clone(), host.store.clone(), ctx.clone());
+                 services.host_bridge = host.bridge.is_some();
+                 let spec =
+                     vectorcraft_ui_egui::stylus::share_pen(InstallSpec::new(ShellInfo::current(), Arc::new(SystemWindows)), &mut services, Some(pen));
+@@ -471,6 +496,7 @@ impl eframe::App for WebShell {
+             self.restart(&why);
+         }
+         let Some(app) = &mut self.app else { return };
++        UNSAVED.with(|u| u.set(app.session.documents().iter().any(|d| d.is_dirty())));
+         app.tick(ctx);
+         embed::logic(ctx, || app.close_decision());
+         // A hidden tab runs no UI pass, but its control requests and the host's files still
+@@ -548,7 +574,7 @@ impl eframe::App for WebShell {
+     }
+ }
+ 
+-fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>, ctx: egui::Context) -> Services {
++fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, store: BrowserStore, ctx: egui::Context) -> Services {
+     Services {
+         // Plug-ins are checked and filters run in workers of their own, off the page.
+         plugin_workers: vectorcraft_ui_egui::plugin_runs::workers(Box::new(crate::plugin_workers::PageWorkers { ctx })),
+@@ -559,64 +585,18 @@ fn services(inbox: OpenInboxes, place_inbox: PlaceInbox, locks: Option<WebLocks>
+         page_inbox: Some(inbox.page),
+         // Files dropped on the canvas to place.
+         place_inbox: Some(place_inbox),
+-        recovery_store: Some(Arc::new(BrowserStore { locks })),
++        recovery_store: Some(Arc::new(store)),
+         // File → Print: the browser's print dialog.
+         print: Some(Box::new(BrowserPrint)),
+         ..Default::default()
+     }
+ }
+ 
+-/// Data Recovery's store on the web: the browser's local storage (kept across visits and shared by
+-/// the site's tabs), each entry as base64 under [`RECOVERY_PREFIX`]`<area>/<name>`. It has no
+-/// locks: each tab holds its area with a heartbeat, judged by the browser's clock, and with a Web
+-/// Lock named after it where the browser has them (`locks`), which a tab whose timers are paused
+-/// in the background keeps.
+-struct BrowserStore {
+-    locks: Option<WebLocks>,
+-}
+-
+-const RECOVERY_PREFIX: &str = "vectorcraft-recovery/";
+ 
+ fn js_err(e: wasm_bindgen::JsValue) -> String {
+     format!("{e:?}")
+ }
+ 
+-fn local_storage() -> Result<web_sys::Storage, String> {
+-    web_sys::window().ok_or("no window")?.local_storage().map_err(js_err)?.ok_or_else(|| "browser storage is turned off".into())
+-}
+-
+-impl RecoveryStore for BrowserStore {
+-    fn list(&self) -> Result<Vec<String>, String> {
+-        let s = local_storage()?;
+-        let n = s.length().map_err(js_err)?;
+-        Ok((0..n).filter_map(|i| s.key(i).ok().flatten()).filter_map(|k| k.strip_prefix(RECOVERY_PREFIX).map(str::to_string)).collect())
+-    }
+-    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+-        let text = local_storage()?.get_item(&format!("{RECOVERY_PREFIX}{name}")).map_err(js_err)?;
+-        text.and_then(|t| vectorcraft_format::base64_decode(&t)).ok_or_else(|| format!("{name}: no such recovery entry"))
+-    }
+-    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+-        local_storage()?
+-            .set_item(&format!("{RECOVERY_PREFIX}{name}"), &vectorcraft_format::base64_encode(bytes))
+-            .map_err(|e| format!("browser storage is full or turned off: {}", js_err(e)))
+-    }
+-    fn remove(&self, name: &str) -> Result<(), String> {
+-        local_storage()?.remove_item(&format!("{RECOVERY_PREFIX}{name}")).map_err(js_err)
+-    }
+-    fn location(&self) -> String {
+-        "browser storage".into()
+-    }
+-    fn now(&self) -> Option<i64> {
+-        Some((js_sys::Date::now() / 1000.0) as i64)
+-    }
+-    fn announce(&self, area: &str) -> Option<Hold> {
+-        self.locks.as_ref()?.hold(area)
+-    }
+-    fn announced(&self, area: &str) -> Option<bool> {
+-        self.locks.as_ref().map(|l| l.held(area))
+-    }
+-}
+-
+ /// A file the app would download, kept in the page instead: by the page's script when it captures
+ /// downloads (`crate::api`), else by the page hosting the app (`crate::host`); `None` when neither
+ /// takes it. Both the shell's downloads ([`download`]) and the file service's saves
+diff --git a/crates/engine/src/cmd/recovery.rs b/crates/engine/src/cmd/recovery.rs
+index be0f8ecd898bd1abb3239893618d1f82846ddd3b..b7328299db232521cfcba121541098416d01a50d 100644
+--- a/crates/engine/src/cmd/recovery.rs
++++ b/crates/engine/src/cmd/recovery.rs
+@@ -124,7 +124,9 @@ pub trait RecoveryStore: Send + Sync {
+     }
+     /// Stores without locks: does a running app hold area `area` by [`RecoveryStore::announce`]?
+     /// `None`: the store can't tell (heartbeats alone decide). A store that can tell but isn't sure
+-    /// right now says `Some(true)`: a copy kept loses nothing, one deleted may.
++    /// right now says `Some(true)`: a copy kept loses nothing, one deleted may. `Some(false)` means
++    /// it is sure nobody holds the area (its app is gone, whatever its heartbeat says), so a reload
++    /// or a crash has its copies offered at once instead of after three intervals.
+     fn announced(&self, _area: &str) -> Option<bool> {
+         None
+     }
+@@ -1352,7 +1354,7 @@ enum Owner {
+ /// Whose `area` of `store` is. A gone app's area is held by the caller (its lock in `hold` until
+ /// dropped) and, with `take` in a store without locks, taken over with a fresh heartbeat, so
+ /// another app leaves it alone meanwhile. In a store without locks an area is gone only when
+-/// nothing says its app runs: no announcement (or the store can't tell) and no heartbeat for three
++/// nothing says its app runs: no announcement where the store can tell, else no heartbeat for three
+ /// intervals but the one this session wrote taking it over. `held` names the gone apps' areas the
+ /// caller already holds.
+ fn owner(s: &mut Session, store: &dyn RecoveryStore, area: &str, hold: &mut Vec<Hold>, take: bool, held: &[&str]) -> Owner {
+@@ -1370,7 +1372,11 @@ fn owner(s: &mut Session, store: &dyn RecoveryStore, area: &str, hold: &mut Vec<
+         }
+         Ok(Lock::Busy) | Err(_) => Owner::Running,
+         Ok(Lock::Unsupported) => {
+-            if store.announced(area).unwrap_or(false) || beating(store, area, stale_after(s), s.recovery.adopted.get(area).copied()) {
++            let running = match store.announced(area) {
++                Some(held) => held,
++                None => beating(store, area, stale_after(s), s.recovery.adopted.get(area).copied()),
++            };
++            if running {
+                 return Owner::Running;
+             }
+             if let Some(who) = keeper(s, store, area, held) {
+diff --git a/crates/engine/src/tests/recovery.rs b/crates/engine/src/tests/recovery.rs
+index a57c5ac0e390f0b9040193119394d7060071eb51..37bb2b4fb3d23c71365347288a41e3b941e99dee 100644
+--- a/crates/engine/src/tests/recovery.rs
++++ b/crates/engine/src/tests/recovery.rs
+@@ -606,8 +606,8 @@ fn announced_areas_stay_held_while_their_app_is_paused() {
+     assert_eq!(restored(b.execute("file.recovery.restore", &json!({})).unwrap()), 0);
+     assert!(b.execute("file.recovery.discard", &json!({"file": a_file})).unwrap_err().to_string().contains("running"));
+     assert_eq!(copies(store.as_ref()), ["Untitled-1-1"]);
+-    // A crashes: the browser releases its lock, and its copies are offered once its heartbeat is
+-    // stale too.
++    // A crashes: the browser releases its lock, and its copies are offered at once, though its
++    // heartbeat is fresh (a reload comes back to them).
+     drop(a);
+     assert_eq!(offered(&mut b), ["Untitled-1"]);
+     assert_eq!(restored(b.execute("file.recovery.restore", &json!({})).unwrap()), 1);

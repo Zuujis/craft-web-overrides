@@ -1,0 +1,163 @@
+# Builds the patched web apps listed in overrides.json and publishes them as releases of this repository, then
+# commits manifest.json, STATUS.md and tried.json. The schedule only looks for new storytold releases (a tiny
+# job); an app is built when its newest release has not been tried yet. A run by hand can name apps or force a rebuild.
+#
+# Each build job runs other people's build scripts, so it has read-only permissions and no token in its checkout.
+# Only the publish job can write, and it runs this repository's own code from main.
+name: Build overrides
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Apps to build, separated by spaces (empty: every app)"
+        type: string
+        default: ""
+      force:
+        description: Rebuild even if nothing changed
+        type: boolean
+        default: false
+
+# One run at a time, and a run that is already publishing is never cancelled.
+concurrency:
+  group: build-overrides
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  releases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      apps: ${{ steps.look.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for apps to build
+        id: look
+        env:
+          EVENT: ${{ github.event_name }}
+          NAMED: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = schedule ]; then
+            apps=$(python3 -I tools/new_releases.py scheduled)
+          else
+            # shellcheck disable=SC2086
+            apps=$(python3 -I tools/new_releases.py all $NAMED)
+          fi
+          echo "apps=$apps" >>"$GITHUB_OUTPUT"
+          echo "Apps: $apps"
+
+  build:
+    needs: releases
+    if: needs.releases.outputs.apps != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      # A few at a time keeps the load on GitHub (and on storytold's downloads) modest.
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.releases.outputs.apps) }}
+    env:
+      APP: ${{ matrix.app }}
+      FORCE: ${{ inputs.force }}
+      BUILD_MINUTES: "90"
+      OPTIMIZE_MINUTES: "45"
+      # Built with wasm-opt run after the build, as storytold's release does (its actions/defer-wasm-opt,
+      # from this craft-common-actions commit).
+      DEFER_WASM_OPT_APPS: vectorcraft
+      DEFER_WASM_OPT_COMMIT: ab33d09eb84e3925c847087eb9a1cfb592f94da3
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Install trunk
+        run: |
+          set -euo pipefail
+          # The version and checksum storytold's install-trunk action uses.
+          sum=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$sum  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      - name: Prepare
+        id: prepare
+        run: |
+          set -euo pipefail
+          force=()
+          [ "$FORCE" = true ] && force=(--force)
+          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.prepare.outputs.build == 'true'
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out"
+
+      - name: Keep the result
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keep"
+          cp "$RUNNER_TEMP/out/result.json" "$RUNNER_TEMP/out/$APP"-web-*.zip "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          ls -l "$RUNNER_TEMP/keep"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-${{ matrix.app }}
+          path: ${{ runner.temp }}/keep
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    needs: [releases, build]
+    if: always() && needs.releases.outputs.apps != '[]' && needs.releases.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APPS: ${{ needs.releases.outputs.apps }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/results
+          pattern: result-*
+      - name: Publish
+        run: |
+          set -euo pipefail
+          apps=$(python3 -I -c 'import json, os; print(" ".join(json.loads(os.environ["APPS"])))')
+          # shellcheck disable=SC2086
+          python3 -I tools/publish.py "$RUNNER_TEMP/results" $apps
+      - name: Commit manifest
+        run: |
+          set -euo pipefail
+          git add manifest.json STATUS.md tried.json
+          if git diff --cached --quiet; then
+            echo "Nothing changed"
+            exit 0
+          fi
+          git config user.name "craft-web-overrides"
+          git config user.email "craft-web-overrides@users.noreply.github.com"
+          git commit -q -m "Update manifest and status"
+          git push -q origin HEAD:main

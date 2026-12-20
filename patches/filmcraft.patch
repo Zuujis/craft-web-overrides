@@ -1,0 +1,16 @@
+diff --git a/apps/filmcraft-web/src/opfs.rs b/apps/filmcraft-web/src/opfs.rs
+index a246a52d20142e36ddd333b32b614445a810a359..9fcd10d2132c2ae82201cb2bb7bb6101b1e52a15 100644
+--- a/apps/filmcraft-web/src/opfs.rs
++++ b/apps/filmcraft-web/src/opfs.rs
+@@ -58,7 +58,10 @@ async fn file_handle(rel: &str, create: bool) -> Result<FileSystemFileHandle, Js
+ async fn write_now(rel: &str, data: &[u8]) -> Result<(), JsValue> {
+     let fh = file_handle(rel, true).await?;
+     let w: web_sys::FileSystemWritableFileStream = JsFuture::from(fh.create_writable()).await?.dyn_into()?;
+-    JsFuture::from(w.write_with_u8_array(data)?).await?;
++    // WebKit writes the whole ArrayBuffer behind a Uint8Array view, ignoring its offset and length, so a
++    // view into wasm memory would store the entire heap. A copy owns exactly its bytes.
++    let copy = js_sys::Uint8Array::from(data);
++    JsFuture::from(w.write_with_js_u8_array(&copy)?).await?;
+     JsFuture::from(w.close()).await?;
+     Ok(())
+ }

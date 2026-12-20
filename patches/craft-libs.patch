@@ -1,0 +1,1397 @@
+diff --git a/.github/workflows/web-recovery.yml b/.github/workflows/web-recovery.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f333f53e15bbce864c1f3c45e904de1a5a65502
+--- /dev/null
++++ b/.github/workflows/web-recovery.yml
+@@ -0,0 +1,35 @@
++name: Web recovery
++
++on:
++  workflow_dispatch:
++  push:
++    branches: [main]
++    paths: ['crates/web-recovery/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/web-recovery.yml']
++  pull_request:
++    paths: ['crates/web-recovery/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/web-recovery.yml']
++
++permissions:
++  contents: read
++
++jobs:
++  web-recovery:
++    timeout-minutes: 20
++    runs-on: ubuntu-latest
++    env:
++      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
++    steps:
++      - uses: actions/checkout@v4
++      - uses: dtolnay/rust-toolchain@stable
++        with:
++          components: rustfmt, clippy
++          targets: wasm32-unknown-unknown
++      - run: cargo fmt --check
++      - run: cargo clippy -p craft-web-recovery --all-targets --locked -- -D warnings
++      - run: cargo clippy -p craft-web-recovery --all-targets --locked --target wasm32-unknown-unknown -- -D warnings
++      - run: cargo test -p craft-web-recovery --locked
++      - name: Install wasm-bindgen-test-runner
++        run: |
++          runner_version=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.lock", "rb")); print(next(p["version"] for p in d["package"] if p["name"] == "wasm-bindgen"))')
++          cargo install wasm-bindgen-cli --version "$runner_version" --locked
++      - name: IndexedDB and Web Locks tests in Chrome
++        run: CHROMEDRIVER=$(which chromedriver) cargo test -p craft-web-recovery --locked --target wasm32-unknown-unknown
+diff --git a/Cargo.lock b/Cargo.lock
+index 4d9de428909f582ffb79891eeeb54779c7078efb..ef679ddcd179fca05c6d50045cc693a376361274 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -732,6 +732,18 @@ dependencies = [
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "craft-web-recovery"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "log",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "wasm-bindgen-test",
++ "web-sys",
++]
++
+ [[package]]
+ name = "craft-winprint-gdi"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index ca53f61a63f47e90de1ba6706c4888787a0c129b..b03d7f92f6d3420dd085d0433e9bd2e94eea24aa 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -29,6 +29,7 @@ craft-print = { path = "crates/print" }
+ craft-quit = { path = "crates/quit" }
+ craft-settings = { path = "crates/settings" }
+ craft-ui = { path = "crates/ui" }
++craft-web-recovery = { path = "crates/web-recovery" }
+ egui = { version = "0.36", default-features = false }
+ rayon = "1"
+ serde = { version = "1", features = ["derive"] }
+diff --git a/README.md b/README.md
+index 3289aba62d57a1bbfd1970a33229704b2c3599cb..1131094ebd14f5188bce6451b05d9b5a037e0aa8 100644
+--- a/README.md
++++ b/README.md
+@@ -49,6 +49,9 @@ craft-<name> = { git = "https://github.com/storytold/craft-libs", rev = "<commit
+ - [`craft-settings`](crates/settings/README.md): `config.toml` settings storage for every app: platform folders, portable mode and overrides, atomic saves while running, backup, damaged-file recovery and schema migrations. Policy in [docs/settings-storage.md](docs/settings-storage.md).
+ - [`craft-ui`](crates/ui/README.md): SVG catalogs, icon buttons, tabs, pane controls, transactional docking, print settings and theme helpers for egui frontends;
+   assets, themes, localization and command handling stay in each app. Requires Rust 1.95 or later.
++- [`craft-web-recovery`](crates/web-recovery/README.md): crash-recovery copies of unsaved documents in the browser
++  (IndexedDB, one Web Lock per tab, commit-then-acknowledge), plus the web builds' unload guard, hidden-tab
++  hook, download and a wasm-safe clock. Documents, timers and prompts stay in each app.
+ - [Shared UI component audit](docs/ui-components-audit.md): source inventory, extraction priorities
+   and compatibility boundaries across the Craft suite.
+ - [Theme infrastructure](docs/theme-infrastructure.md): eight-app comparison and the small shared
+diff --git a/crates/web-recovery/Cargo.toml b/crates/web-recovery/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9f561a54e1a557e9c40267f2c7055d401c3e7c4
+--- /dev/null
++++ b/crates/web-recovery/Cargo.toml
+@@ -0,0 +1,48 @@
++[package]
++name = "craft-web-recovery"
++description = "Crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab), plus the page hooks web builds need around saving."
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++rust-version.workspace = true
++repository.workspace = true
++
++[target.'cfg(target_arch = "wasm32")'.dependencies]
++js-sys = "0.3"
++log = "0.4"
++wasm-bindgen = "0.2"
++wasm-bindgen-futures = "0.4"
++web-sys = { version = "0.3", features = [
++  "BeforeUnloadEvent",
++  "BroadcastChannel",
++  "Blob",
++  "BlobPropertyBag",
++  "CssStyleDeclaration",
++  "Document",
++  "DomException",
++  "Element",
++  "Event",
++  "EventTarget",
++  "HtmlAnchorElement",
++  "HtmlElement",
++  "IdbCursor",
++  "IdbCursorWithValue",
++  "IdbDatabase",
++  "IdbFactory",
++  "IdbObjectStore",
++  "IdbOpenDbRequest",
++  "IdbRequest",
++  "IdbTransaction",
++  "IdbTransactionMode",
++  "MessageEvent",
++  "Navigator",
++  "Url",
++  "VisibilityState",
++  "Window",
++] }
++
++[lints]
++workspace = true
++
++[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
++wasm-bindgen-test = "0.3"
+diff --git a/crates/web-recovery/README.md b/crates/web-recovery/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d7d747ac5b2c63cdfb53ff24239901e4f74ec62
+--- /dev/null
++++ b/crates/web-recovery/README.md
+@@ -0,0 +1,53 @@
++# craft-web-recovery
++
++Crash-recovery copies of unsaved documents for the Craft apps' web builds, kept in IndexedDB, and
++the page hooks a web build needs around saving. It is the browser-storage store that #124 leaves
++for later, with the same rules as the desktop stores:
++
++- **One area per running app.** Every page load is a session holding a Web Lock named after it,
++  so another tab never offers, adopts or deletes a running tab's copies. Copies of sessions that
++  are gone are taken over at startup under a short exclusive lock, so two tabs opened together
++  never both recover the same document.
++- **Commit, then acknowledge.** `Store::put` returns at once; `Store::take_written` reports each
++  write only after IndexedDB committed it (a full disk is reported there), so an app counts a
++  revision as saved only when it is.
++- **An entry stays until the app removes it** (saved or closed), never just because it was
++  recovered. Damaged entries are deleted and reported.
++
++```rust
++// Before the app is built (so the restore prompt has everything at launch):
++let opened = craft_web_recovery::open("photocraft").await;
++for r in opened.recovered { /* reopen r.bytes as "<r.name> (Recovered)", keep r.key */ }
++for w in opened.warnings { /* show w (Display) */ }
++let store = opened.store;
++store.set_waker(move || ctx.request_repaint());
++
++// Every autosave interval, for each modified document:
++store.put(&store.key(doc_id), revision, Snapshot { name, path, meta: None, bytes: &bytes })?;
++// Each frame: record the revisions that really were written.
++for w in store.take_written() { /* w.key, w.revision, w.result */ }
++// Saved or closed:
++store.remove(&key);
++```
++
++Also: `now_ms()` (a wall clock that works on `wasm32`, where `std::time::Instant` panics),
++`UnloadGuard` (the browser's "Leave site?" while there are unsaved changes), `HiddenHook` (runs when
++the tab is hidden, the last moment before a browser may discard it) and `download` (Save as a
++download, in a way Safari accepts).
++
++The app keeps its document format, the autosave timer and preferences, the restore prompt and the
++"(Recovered)" title. Everything but `now_ms` and `Warning` exists only on `wasm32`.
++
++## Tests
++
++`cargo test -p craft-web-recovery` runs the selection rules on any target. The IndexedDB and Web
++Locks tests run in a real browser:
++
++```sh
++cargo install wasm-bindgen-cli --version <the lockfile's wasm-bindgen> --locked
++CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner SAFARIDRIVER=/usr/bin/safaridriver \
++  cargo test -p craft-web-recovery --target wasm32-unknown-unknown
++```
++
++(`CHROMEDRIVER` or `GECKODRIVER` instead of `SAFARIDRIVER` for Chrome or Firefox; Safari needs
++Develop › Allow Remote Automation.)
+diff --git a/crates/web-recovery/src/idb.rs b/crates/web-recovery/src/idb.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b43aa5b46370d53e1165c37a91368f0cb3f4b26f
+--- /dev/null
++++ b/crates/web-recovery/src/idb.rs
+@@ -0,0 +1,165 @@
++//! The few IndexedDB pieces the store needs, as promises with a deadline.
++
++use js_sys::{Array, Function, Promise, Reflect};
++use wasm_bindgen::{JsCast, JsValue, closure::Closure};
++use wasm_bindgen_futures::JsFuture;
++use web_sys::{Event, EventTarget, IdbDatabase, IdbRequest, IdbTransaction};
++
++/// No single wait (a request, the whole startup read) takes longer than this.
++pub(crate) const TIMEOUT_MS: f64 = 20_000.0;
++
++pub(crate) fn js(e: JsValue) -> String {
++    if let Some(e) = e.dyn_ref::<js_sys::Error>() {
++        return String::from(e.message());
++    }
++    if let Some(e) = e.dyn_ref::<web_sys::DomException>() {
++        return format!("{}: {}", e.name(), e.message());
++    }
++    e.as_string().unwrap_or_else(|| format!("{e:?}"))
++}
++
++pub(crate) fn field(o: &JsValue, k: &str) -> JsValue {
++    Reflect::get(o, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED)
++}
++
++type Listener = (EventTarget, &'static str, Closure<dyn FnMut(Event)>);
++
++/// Event listeners that are removed when this is dropped.
++pub(crate) struct Listeners(Vec<Listener>);
++
++impl Listeners {
++    pub(crate) fn new() -> Self {
++        Self(Vec::new())
++    }
++    pub(crate) fn add(&mut self, target: &EventTarget, name: &'static str, f: impl FnMut(Event) + 'static) -> Result<(), JsValue> {
++        let cb = Closure::<dyn FnMut(Event)>::new(f);
++        target.add_event_listener_with_callback(name, cb.as_ref().unchecked_ref())?;
++        self.0.push((target.clone(), name, cb));
++        Ok(())
++    }
++}
++
++impl Drop for Listeners {
++    fn drop(&mut self) {
++        for (target, name, cb) in &self.0 {
++            let _ = target.remove_event_listener_with_callback(name, cb.as_ref().unchecked_ref());
++        }
++    }
++}
++
++/// A request's outcome as a promise (kept alive with its listeners).
++pub(crate) struct Pending {
++    pub(crate) promise: Promise,
++    _listeners: Listeners,
++}
++
++pub(crate) fn request(request: &IdbRequest) -> Pending {
++    let mut listeners = Listeners::new();
++    let promise = Promise::new(&mut |resolve, reject| {
++        let req = request.clone();
++        let failed = reject.clone();
++        if let Err(e) = listeners.add(request, "success", move |_| match req.result() {
++            Ok(v) => {
++                let _ = resolve.call1(&JsValue::NULL, &v);
++            }
++            Err(e) => {
++                let _ = failed.call1(&JsValue::NULL, &e);
++            }
++        }) {
++            let _ = reject.call1(&JsValue::NULL, &e);
++        }
++        let req = request.clone();
++        let failed = reject.clone();
++        if let Err(e) = listeners.add(request, "error", move |_| {
++            let e = req.error().ok().flatten().map(JsValue::from).unwrap_or_else(|| JsValue::from_str("IndexedDB request failed"));
++            let _ = failed.call1(&JsValue::NULL, &e);
++        }) {
++            let _ = reject.call1(&JsValue::NULL, &e);
++        }
++    });
++    Pending { promise, _listeners: listeners }
++}
++
++/// Wait for `promise`, but not past `deadline` (`Date.now()` milliseconds).
++pub(crate) async fn before(promise: &Promise, deadline: f64) -> Result<JsValue, String> {
++    let window = web_sys::window().ok_or("no window")?;
++    let mut timer = None;
++    let mut callback = None;
++    let timeout = Promise::new(&mut |_, reject| {
++        let cb = Closure::<dyn FnMut()>::new(move || {
++            let _ = reject.call1(&JsValue::NULL, &JsValue::from_str("browser storage timed out"));
++        });
++        timer = Some(window.set_timeout_with_callback_and_timeout_and_arguments_0(
++            cb.as_ref().unchecked_ref(),
++            (deadline - js_sys::Date::now()).clamp(0.0, TIMEOUT_MS) as i32,
++        ));
++        callback = Some(cb);
++    });
++    let id = timer.ok_or("could not start the storage timeout")?.map_err(js)?;
++    let result = JsFuture::from(Promise::race(&Array::of2(promise, &timeout))).await.map_err(js);
++    window.clear_timeout_with_handle(id);
++    drop(callback);
++    result
++}
++
++/// Open (creating on first use) database `name` with the one object store `store`.
++pub(crate) async fn open(name: &str, store: &'static str, deadline: f64) -> Result<IdbDatabase, String> {
++    let factory = web_sys::window().ok_or("no window")?.indexed_db().map_err(js)?.ok_or("IndexedDB is unavailable")?;
++    let req = factory.open_with_u32(name, 1).map_err(js)?;
++    let mut upgrade = Listeners::new();
++    let upgrade_req = req.clone();
++    upgrade
++        .add(&req, "upgradeneeded", move |_| {
++            let result = upgrade_req.result().and_then(|v| v.dyn_into::<IdbDatabase>()).and_then(|db| db.create_object_store(store));
++            if result.is_err()
++                && let Some(tx) = upgrade_req.transaction()
++            {
++                let _ = tx.abort();
++            }
++        })
++        .map_err(js)?;
++    let pending = request(&req);
++    match before(&pending.promise, deadline).await {
++        Ok(value) => value.dyn_into().map_err(|_| "IndexedDB returned no database".into()),
++        Err(e) => {
++            // An open request can't be cancelled: close a late connection when it arrives.
++            wasm_bindgen_futures::spawn_local(async move {
++                if let Ok(value) = JsFuture::from(pending.promise.clone()).await
++                    && let Ok(db) = value.dyn_into::<IdbDatabase>()
++                {
++                    db.close();
++                }
++                drop(pending);
++                drop(upgrade);
++            });
++            Err(e)
++        }
++    }
++}
++
++/// Wait until `tx` commits; an abort or error (a full disk: `QuotaExceededError`) is the error.
++pub(crate) async fn committed(tx: &IdbTransaction, deadline: f64) -> Result<(), String> {
++    let mut listeners = Listeners::new();
++    let promise = Promise::new(&mut |resolve, reject| {
++        if let Err(e) = listeners.add(tx, "complete", move |_| {
++            let _ = resolve.call0(&JsValue::NULL);
++        }) {
++            let _ = reject.call1(&JsValue::NULL, &e);
++        }
++        for event in ["abort", "error"] {
++            let t = tx.clone();
++            let failed: Function = reject.clone();
++            if let Err(e) = listeners.add(tx, event, move |_| {
++                let e = t.error().map(JsValue::from).unwrap_or_else(|| JsValue::from_str("the browser storage transaction was aborted"));
++                let _ = failed.call1(&JsValue::NULL, &e);
++            }) {
++                let _ = reject.call1(&JsValue::NULL, &e);
++            }
++        }
++    });
++    let result = before(&promise, deadline).await.map(|_| ());
++    if result.is_err() {
++        let _ = tx.abort();
++    }
++    result
++}
+diff --git a/crates/web-recovery/src/kv.rs b/crates/web-recovery/src/kv.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..86f331d6c79d8777ecd41d94fea9a5acd405bbc6
+--- /dev/null
++++ b/crates/web-recovery/src/kv.rs
+@@ -0,0 +1,152 @@
++//! A small persistent key → bytes map in IndexedDB, for apps whose recovery code is synchronous
++//! (a trait with `read`/`write`/`list`) and keeps its entries by name rather than as documents.
++//!
++//! The app reads everything once at startup ([`open_kv`]) and works on its own in-memory copy;
++//! [`Kv::put`] and [`Kv::delete`] queue the change, which runs in the background in order, one
++//! transaction each. A failed write (a full disk is `QuotaExceededError`) is kept for
++//! [`Kv::take_error`]. Tabs tell each other which keys they put or deleted over a
++//! `BroadcastChannel`, so [`ForeignChange`] lets an app keep its copy in step without re-reading.
++
++use std::cell::RefCell;
++use std::collections::VecDeque;
++use std::rc::Rc;
++
++use js_sys::{Array, Uint8Array};
++use wasm_bindgen::{JsCast, JsValue, closure::Closure};
++use web_sys::{BroadcastChannel, IdbDatabase, IdbTransactionMode, MessageEvent};
++
++use crate::idb::{TIMEOUT_MS, before, committed, js, request};
++
++const STORE: &str = "kv";
++
++/// What another tab did to the map.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ForeignChange {
++    /// The tab stored a new value under the key (not sent over: read it from IndexedDB if needed).
++    Put(String),
++    Delete(String),
++}
++
++enum Op {
++    Put(String, Vec<u8>),
++    Delete(String),
++}
++
++struct Inner {
++    db: IdbDatabase,
++    queue: RefCell<VecDeque<Op>>,
++    running: RefCell<bool>,
++    error: RefCell<Option<String>>,
++    channel: Option<BroadcastChannel>,
++    _listener: RefCell<Option<Closure<dyn FnMut(MessageEvent)>>>,
++}
++
++/// The map's connection. Cheap to clone.
++#[derive(Clone)]
++pub struct Kv(Rc<Inner>);
++
++/// Open database `name` and read every entry. `on_foreign` is called for changes other tabs
++/// announce.
++pub async fn open_kv(name: &str, on_foreign: impl Fn(ForeignChange) + 'static) -> Result<(Kv, Vec<(String, Vec<u8>)>), String> {
++    let deadline = js_sys::Date::now() + TIMEOUT_MS;
++    let db = crate::idb::open(name, STORE, deadline).await?;
++    let tx = db.transaction_with_str_and_mode(STORE, IdbTransactionMode::Readonly).map_err(js)?;
++    let store = tx.object_store(STORE).map_err(js)?;
++    let keys = request(&store.get_all_keys().map_err(js)?);
++    let values = request(&store.get_all().map_err(js)?);
++    let keys = Array::from(&before(&keys.promise, deadline).await?);
++    let values = Array::from(&before(&values.promise, deadline).await?);
++    let mut entries = Vec::new();
++    for (k, v) in keys.iter().zip(values.iter()) {
++        let (Some(k), Ok(v)) = (k.as_string(), v.dyn_into::<Uint8Array>()) else { continue };
++        entries.push((k, v.to_vec()));
++    }
++    let channel = BroadcastChannel::new(&format!("{name}.kv")).ok();
++    let inner = Rc::new(Inner {
++        db,
++        queue: RefCell::new(VecDeque::new()),
++        running: RefCell::new(false),
++        error: RefCell::new(None),
++        channel,
++        _listener: RefCell::new(None),
++    });
++    if let Some(channel) = &inner.channel {
++        let listener = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
++            let data = e.data();
++            let key = js_sys::Reflect::get(&data, &"key".into()).ok().and_then(|k| k.as_string());
++            let op = js_sys::Reflect::get(&data, &"op".into()).ok().and_then(|k| k.as_string());
++            match (op.as_deref(), key) {
++                (Some("put"), Some(k)) => on_foreign(ForeignChange::Put(k)),
++                (Some("delete"), Some(k)) => on_foreign(ForeignChange::Delete(k)),
++                _ => {}
++            }
++        });
++        channel.set_onmessage(Some(listener.as_ref().unchecked_ref()));
++        *inner._listener.borrow_mut() = Some(listener);
++    }
++    Ok((Kv(inner), entries))
++}
++
++impl Kv {
++    /// Queue a write of `bytes` under `key`.
++    pub fn put(&self, key: &str, bytes: &[u8]) {
++        self.push(Op::Put(key.to_string(), bytes.to_vec()));
++    }
++
++    /// Queue the deletion of `key`.
++    pub fn delete(&self, key: &str) {
++        self.push(Op::Delete(key.to_string()));
++    }
++
++    /// The first failed write since the last call, if any.
++    pub fn take_error(&self) -> Option<String> {
++        self.0.error.borrow_mut().take()
++    }
++
++    fn push(&self, op: Op) {
++        self.0.queue.borrow_mut().push_back(op);
++        if std::mem::replace(&mut *self.0.running.borrow_mut(), true) {
++            return;
++        }
++        let this = self.clone();
++        wasm_bindgen_futures::spawn_local(async move {
++            loop {
++                let next = this.0.queue.borrow_mut().pop_front();
++                let Some(op) = next else {
++                    *this.0.running.borrow_mut() = false;
++                    break;
++                };
++                if let Err(e) = this.run(&op).await {
++                    log::warn!("browser storage write failed: {e}");
++                    this.0.error.borrow_mut().get_or_insert(e);
++                }
++            }
++        });
++    }
++
++    async fn run(&self, op: &Op) -> Result<(), String> {
++        let deadline = js_sys::Date::now() + TIMEOUT_MS;
++        let tx = self.0.db.transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite).map_err(js)?;
++        let store = tx.object_store(STORE).map_err(js)?;
++        let (kind, key) = match op {
++            Op::Put(key, bytes) => {
++                // A fresh buffer: the stored value is the whole ArrayBuffer behind a view.
++                let value = Uint8Array::from(bytes.as_slice());
++                store.put_with_key(&value, &JsValue::from_str(key)).map_err(js)?;
++                ("put", key)
++            }
++            Op::Delete(key) => {
++                store.delete(&JsValue::from_str(key)).map_err(js)?;
++                ("delete", key)
++            }
++        };
++        committed(&tx, deadline).await?;
++        if let Some(channel) = &self.0.channel {
++            let message = js_sys::Object::new();
++            let _ = js_sys::Reflect::set(&message, &"op".into(), &kind.into());
++            let _ = js_sys::Reflect::set(&message, &"key".into(), &JsValue::from_str(key));
++            let _ = channel.post_message(&message);
++        }
++        Ok(())
++    }
++}
+diff --git a/crates/web-recovery/src/lib.rs b/crates/web-recovery/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6533c43c156ba1f9ecebdd58ef05ab368f7666c
+--- /dev/null
++++ b/crates/web-recovery/src/lib.rs
+@@ -0,0 +1,71 @@
++#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
++#![forbid(unsafe_code)]
++
++//! Crash recovery for the Craft apps' web builds, and the page hooks a web build needs around
++//! saving. On the desktop the apps keep recovery copies in a folder; in the browser there is no
++//! folder, so this crate keeps them in IndexedDB (the browser-storage store that #124 leaves for
++//! later), with the same rules:
++//!
++//! - **One area per running app.** Each page load is a session and holds a Web Lock named after
++//!   it for as long as it runs, so another tab never offers, adopts or deletes the copies of a tab
++//!   that is still open. Copies left by sessions nobody holds any more (the tab was closed or
++//!   crashed) are what [`open`] recovers, and it claims them for the new session under a short
++//!   exclusive lock, so two tabs opened together never both take the same copy.
++//! - **Commit, then acknowledge.** [`Store::put`] returns at once and the write runs in the
++//!   background; its outcome is reported by [`Store::take_written`] only after IndexedDB has
++//!   committed the transaction (a full disk ends up there as an error), so an app records a
++//!   revision as saved only when it really is.
++//! - **An entry stays until the app removes it** ([`Store::remove`]: the document was saved or
++//!   closed), never just because it was recovered.
++//!
++//! The app keeps everything about its documents: what a copy contains (`bytes`, usually the
++//! native file format, plus optional `meta` text), the autosave timer and its preferences, the
++//! restore prompt and the "(Recovered)" title.
++//!
++//! Also here, for the web builds' Save flow:
++//! - [`now_ms`]: a wall clock that works in the browser (`std::time::Instant` and `SystemTime`
++//!   panic or return nothing useful on `wasm32-unknown-unknown`, which silently stops autosave
++//!   timers);
++//! - [`UnloadGuard`]: the browser's "Leave site?" question while there are unsaved changes;
++//! - [`HiddenHook`]: runs when the tab is hidden (switched away from, minimised, the phone
++//!   locked), the last moment a browser promises before it may discard the page;
++//! - [`download`]: Save as a browser download, done in a way Safari accepts.
++//!
++//! Everything except [`now_ms`] exists only on `wasm32`.
++
++mod plan;
++
++#[cfg(target_arch = "wasm32")]
++mod idb;
++#[cfg(target_arch = "wasm32")]
++mod kv;
++#[cfg(target_arch = "wasm32")]
++mod locks;
++#[cfg(target_arch = "wasm32")]
++mod page;
++#[cfg(target_arch = "wasm32")]
++mod store;
++
++#[cfg(target_arch = "wasm32")]
++pub use kv::{ForeignChange, Kv, open_kv};
++#[cfg(target_arch = "wasm32")]
++pub use page::{HiddenHook, UnloadGuard, download};
++#[cfg(target_arch = "wasm32")]
++pub use store::{Opened, Recovered, Snapshot, Store, Written, open};
++
++pub use plan::Warning;
++
++/// Milliseconds since 1970 by the wall clock, on every target (in the browser: `Date.now()`).
++pub fn now_ms() -> f64 {
++    #[cfg(target_arch = "wasm32")]
++    {
++        js_sys::Date::now()
++    }
++    #[cfg(not(target_arch = "wasm32"))]
++    {
++        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/web-recovery/src/locks.rs b/crates/web-recovery/src/locks.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbabc10bdc80b5dd0ea69fd727f063f764ed9f9b
+--- /dev/null
++++ b/crates/web-recovery/src/locks.rs
+@@ -0,0 +1,84 @@
++//! The browser's Web Locks (`navigator.locks`), where it has them (Safari 15.4+, Chrome 69+,
++//! Firefox 96+). A lock lasts until its holder releases it or the page goes away, crash included.
++
++use js_sys::{Array, Function, Promise, Reflect};
++use wasm_bindgen::{JsCast, JsValue, closure::Closure};
++
++use crate::idb::{before, field};
++
++fn locks() -> Option<JsValue> {
++    let locks = Reflect::get(&web_sys::window()?.navigator(), &JsValue::from_str("locks")).ok()?;
++    (!locks.is_undefined() && !locks.is_null()).then_some(locks)
++}
++
++fn method(locks: &JsValue, name: &str) -> Option<Function> {
++    Reflect::get(locks, &JsValue::from_str(name)).ok()?.dyn_into().ok()
++}
++
++/// Hold `name` for as long as the page lives. False when the browser has no Web Locks.
++pub(crate) fn hold_forever(name: &str) -> bool {
++    let Some(locks) = locks() else { return false };
++    let Some(request) = method(&locks, "request") else { return false };
++    let forever = Closure::<dyn FnMut(JsValue) -> Promise>::new(|_| Promise::new(&mut |_, _| {}));
++    if request.call2(&locks, &JsValue::from_str(name), forever.as_ref().unchecked_ref()).is_ok() {
++        forever.forget();
++        true
++    } else {
++        false
++    }
++}
++
++/// Names of the locks held right now (by any tab of this site) that start with `prefix`, without
++/// it. `None` when the browser can't tell.
++pub(crate) async fn held(prefix: &str) -> Option<Vec<String>> {
++    let locks = locks()?;
++    let promise: Promise = method(&locks, "query")?.call0(&locks).ok()?.dyn_into().ok()?;
++    let snapshot = wasm_bindgen_futures::JsFuture::from(promise).await.ok()?;
++    let held: Array = field(&snapshot, "held").dyn_into().ok()?;
++    Some(held.iter().filter_map(|l| field(&l, "name").as_string()?.strip_prefix(prefix).map(str::to_string)).collect())
++}
++
++/// An exclusive lock, held until dropped.
++pub(crate) struct Exclusive {
++    release: Option<Function>,
++    _granted: Closure<dyn FnMut(JsValue) -> Promise>,
++}
++
++impl Drop for Exclusive {
++    fn drop(&mut self) {
++        if let Some(release) = self.release.take() {
++            let _ = release.call0(&JsValue::NULL);
++        }
++    }
++}
++
++/// Wait (until `deadline`) for the exclusive lock `name`. `Ok(None)`: the browser has no Web Locks.
++pub(crate) async fn exclusive(name: &str, deadline: f64) -> Result<Option<Exclusive>, String> {
++    let Some(locks) = locks() else { return Ok(None) };
++    let Some(request) = method(&locks, "request") else { return Ok(None) };
++    // The lock is held while the promise the callback returns is pending; dropping `Exclusive`
++    // settles it. A grant that comes after we stopped waiting is released at once, because by
++    // then `release` has already been called.
++    let mut release = None;
++    let held = Promise::new(&mut |resolve, _| release = Some(resolve));
++    let mut on_grant = None;
++    let acquired = Promise::new(&mut |resolve, _| on_grant = Some(resolve));
++    let granted = Closure::<dyn FnMut(JsValue) -> Promise>::new(move |_| {
++        if let Some(f) = &on_grant {
++            let _ = f.call0(&JsValue::NULL);
++        }
++        held.clone()
++    });
++    request.call2(&locks, &JsValue::from_str(name), granted.as_ref().unchecked_ref()).map_err(crate::idb::js)?;
++    match before(&acquired, deadline).await {
++        Ok(_) => Ok(Some(Exclusive { release, _granted: granted })),
++        Err(e) => {
++            // The request stays queued: keep its callback alive for the late grant.
++            if let Some(release) = release {
++                let _ = release.call0(&JsValue::NULL);
++            }
++            granted.forget();
++            Err(e)
++        }
++    }
++}
+diff --git a/crates/web-recovery/src/page.rs b/crates/web-recovery/src/page.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3acd380a0a9f32c17e1bb1183526949401657b24
+--- /dev/null
++++ b/crates/web-recovery/src/page.rs
+@@ -0,0 +1,79 @@
++//! Page hooks around saving: the "Leave site?" question, the tab being hidden, and downloads.
++
++use js_sys::{Array, Uint8Array};
++use wasm_bindgen::{JsCast, JsValue, closure::Closure};
++use web_sys::{BeforeUnloadEvent, Blob, BlobPropertyBag, HtmlAnchorElement, VisibilityState};
++
++use crate::idb::{Listeners, js};
++
++/// While this lives, leaving or reloading the page asks first whenever `unsaved()` is true.
++/// Browsers show their own wording; the question is skipped for pages the user never touched.
++pub struct UnloadGuard {
++    _listeners: Listeners,
++}
++
++impl UnloadGuard {
++    pub fn new(unsaved: impl Fn() -> bool + 'static) -> Result<Self, String> {
++        let window = web_sys::window().ok_or("no window")?;
++        let mut listeners = Listeners::new();
++        listeners
++            .add(&window, "beforeunload", move |event| {
++                if unsaved()
++                    && let Some(event) = event.dyn_ref::<BeforeUnloadEvent>()
++                {
++                    event.prevent_default();
++                    // Older Safari and Chrome ask only when returnValue is set.
++                    event.set_return_value("unsaved changes");
++                }
++            })
++            .map_err(js)?;
++        Ok(UnloadGuard { _listeners: listeners })
++    }
++}
++
++/// While this lives, `hidden()` runs whenever the tab is hidden: the last moment browsers promise
++/// to the page before they may freeze or discard it (Safari on iPhone and iPad discards hidden
++/// tabs freely). A good place to write recovery copies at once instead of at the next interval.
++pub struct HiddenHook {
++    _listeners: Listeners,
++}
++
++impl HiddenHook {
++    pub fn new(mut hidden: impl FnMut() + 'static) -> Result<Self, String> {
++        let document = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
++        let doc = document.clone();
++        let mut listeners = Listeners::new();
++        listeners
++            .add(&document, "visibilitychange", move |_| {
++                if doc.visibility_state() == VisibilityState::Hidden {
++                    hidden();
++                }
++            })
++            .map_err(js)?;
++        Ok(HiddenHook { _listeners: listeners })
++    }
++}
++
++/// Save `bytes` as a browser download named `name` (only its last path component is used).
++pub fn download(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
++    let window = web_sys::window().ok_or("no window")?;
++    let document = window.document().ok_or("no document")?;
++    let name = name.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or("download");
++    let options = BlobPropertyBag::new();
++    options.set_type(mime);
++    let blob = Blob::new_with_u8_array_sequence_and_options(&Array::of1(&Uint8Array::from(bytes)), &options).map_err(js)?;
++    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js)?;
++    let a: HtmlAnchorElement = document.create_element("a").map_err(js)?.dyn_into().map_err(|_| "could not create a link")?;
++    a.set_href(&url);
++    a.set_download(name);
++    a.style().set_property("display", "none").map_err(js)?;
++    // Safari only downloads from a link that is in the document.
++    document.body().ok_or("no body")?.append_child(&a).map_err(js)?;
++    a.click();
++    a.remove();
++    // Revoking at once can cancel the download in Safari; a minute later is safe everywhere.
++    let revoke = Closure::once_into_js(move || {
++        let _ = web_sys::Url::revoke_object_url(&url);
++    });
++    window.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 60_000).map(|_| ()).map_err(|e: JsValue| js(e))
++}
+diff --git a/crates/web-recovery/src/plan.rs b/crates/web-recovery/src/plan.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..27b5621a6e431226817fafac7cc03717fd0bca69
+--- /dev/null
++++ b/crates/web-recovery/src/plan.rs
+@@ -0,0 +1,83 @@
++//! Which stored copies a new session recovers. Pure, so it is tested on every target.
++
++use std::fmt;
++
++/// Something about recovery worth telling the user (the app shows it, translated if it likes).
++#[derive(Clone, Debug, PartialEq)]
++pub enum Warning {
++    /// The browser has no usable IndexedDB (turned off, private mode in some browsers, a timeout):
++    /// nothing is recovered and nothing will be kept.
++    Unavailable(String),
++    /// The stored copies could not be read; they stay stored for a later load.
++    ReadFailed(String),
++    /// `name` wasn't recovered because the copies together are larger than a page reads at once;
++    /// it stays stored for a later load.
++    TooLarge { name: String },
++    /// `name`'s stored copy is damaged and was deleted.
++    Damaged { name: String },
++}
++
++impl fmt::Display for Warning {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            Warning::Unavailable(e) => write!(f, "Crash recovery is unavailable in this browser: {e}"),
++            Warning::ReadFailed(e) => write!(f, "Recovered documents could not be read: {e}"),
++            Warning::TooLarge { name } => {
++                write!(f, "{name} was not recovered: the recovered documents are larger than this page reads at once")
++            }
++            Warning::Damaged { name } => write!(f, "{name} was not recovered: its stored copy was damaged"),
++        }
++    }
++}
++
++/// One stored entry, as the startup scan sees it.
++#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
++pub(crate) struct Listed {
++    pub name: String,
++    pub session: String,
++    pub saved_at: f64,
++    /// Bytes of its copy; `None` when the copy is damaged.
++    pub size: Option<f64>,
++}
++
++#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
++#[derive(Debug, Default, PartialEq)]
++pub(crate) struct Plan {
++    /// Entries to recover (indices into the list), newest first.
++    pub load: Vec<usize>,
++    /// Entries whose copy is damaged, to delete.
++    pub damaged: Vec<usize>,
++    pub warnings: Vec<Warning>,
++}
++
++/// Pick the entries session `own` recovers: those of sessions that aren't running, newest first,
++/// up to `max_bytes` in all. `running` lists the sessions open in other tabs; `None` means the
++/// browser can't tell (no Web Locks), and then only `own`'s entries are left alone.
++#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
++pub(crate) fn plan(listed: &[Listed], own: &str, running: Option<&[String]>, max_bytes: f64) -> Plan {
++    let mut out = Plan::default();
++    let mut candidates: Vec<usize> = Vec::new();
++    for (i, entry) in listed.iter().enumerate() {
++        if entry.session == own || running.is_some_and(|r| r.contains(&entry.session)) {
++            continue;
++        }
++        if entry.size.is_none() {
++            out.damaged.push(i);
++            out.warnings.push(Warning::Damaged { name: entry.name.clone() });
++        } else {
++            candidates.push(i);
++        }
++    }
++    candidates.sort_by(|a, b| listed[*b].saved_at.total_cmp(&listed[*a].saved_at));
++    let mut total = 0.0;
++    for i in candidates {
++        let size = listed[i].size.unwrap_or(0.0);
++        if total + size <= max_bytes {
++            total += size;
++            out.load.push(i);
++        } else {
++            out.warnings.push(Warning::TooLarge { name: listed[i].name.clone() });
++        }
++    }
++    out
++}
+diff --git a/crates/web-recovery/src/store.rs b/crates/web-recovery/src/store.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..98218cbb34f9fb1cca01a35f14ed8e86b4299297
+--- /dev/null
++++ b/crates/web-recovery/src/store.rs
+@@ -0,0 +1,293 @@
++//! The recovery store: one IndexedDB database per app (`<app>.recovery`), one object store of
++//! entries `{name, path, meta, revision, session, savedAt, bytes: Blob}` keyed by the app's key.
++
++use std::cell::RefCell;
++use std::rc::Rc;
++
++use js_sys::{Array, Object, Reflect, Uint8Array};
++use wasm_bindgen::{JsCast, JsValue};
++use web_sys::{Blob, IdbCursorWithValue, IdbDatabase, IdbTransactionMode};
++
++use crate::Warning;
++use crate::idb::{TIMEOUT_MS, before, committed, field, js, request};
++use crate::locks;
++use crate::plan::{Listed, plan};
++
++const ENTRIES: &str = "entries";
++/// Startup reads at most this much; anything past it stays stored for a later load.
++const MAX_LOAD_BYTES: f64 = 1024.0 * 1024.0 * 1024.0;
++
++/// What to store for one document.
++pub struct Snapshot<'a> {
++    /// Shown in the restore prompt.
++    pub name: &'a str,
++    /// Where the document was opened from or last saved to, if anywhere.
++    pub path: Option<&'a str>,
++    /// Anything else the app wants back (often JSON).
++    pub meta: Option<&'a str>,
++    /// The copy itself, usually the app's native file format.
++    pub bytes: &'a [u8],
++}
++
++/// The outcome of one [`Store::put`], reported once IndexedDB has committed it (or failed).
++#[derive(Debug)]
++pub struct Written {
++    pub key: String,
++    pub revision: u64,
++    pub result: Result<(), String>,
++}
++
++/// A copy a previous session left behind; it now belongs to this session.
++pub struct Recovered {
++    /// Pass it to [`Store::put`] and [`Store::remove`] to keep using this entry.
++    pub key: String,
++    pub name: String,
++    pub path: Option<String>,
++    pub meta: Option<String>,
++    pub revision: u64,
++    /// When it was written (`Date.now()` milliseconds).
++    pub saved_at: f64,
++    pub bytes: Vec<u8>,
++}
++
++/// What [`open`] found.
++pub struct Opened {
++    pub store: Store,
++    /// Copies left by sessions that are gone, newest first.
++    pub recovered: Vec<Recovered>,
++    /// Worth telling the user (see [`Warning`]).
++    pub warnings: Vec<Warning>,
++}
++
++/// This session's recovery store. Cheap to clone; every clone is the same store.
++#[derive(Clone)]
++pub struct Store(Rc<Inner>);
++
++struct Inner {
++    db: Option<IdbDatabase>,
++    session: String,
++    unavailable: Option<String>,
++    written: RefCell<Vec<Written>>,
++    waker: RefCell<Option<Rc<dyn Fn()>>>,
++}
++
++/// Open app `app`'s store (a short, stable name such as `"photocraft"`), hold this session's lock
++/// and take over the copies of sessions that are gone. Never fails: without IndexedDB the app runs
++/// as before, [`Opened::warnings`] says why, and every [`Store::put`] reports the problem.
++///
++/// Call it before the app is built, so the restore prompt has everything at launch.
++pub async fn open(app: &str) -> Opened {
++    let session = format!("{:x}{:08x}", js_sys::Date::now() as u64, (js_sys::Math::random() * f64::from(u32::MAX)) as u32);
++    let prefix = format!("{app}.recovery.session.");
++    locks::hold_forever(&format!("{prefix}{session}"));
++    let deadline = js_sys::Date::now() + TIMEOUT_MS;
++    let db = match crate::idb::open(&format!("{app}.recovery"), ENTRIES, deadline).await {
++        Ok(db) => db,
++        Err(e) => {
++            log::warn!("crash recovery unavailable: {e}");
++            let store = Store::new(None, session, Some(e.clone()));
++            return Opened { store, recovered: Vec::new(), warnings: vec![Warning::Unavailable(e)] };
++        }
++    };
++    let mut warnings = Vec::new();
++    let recovered = match take_over(&db, app, &prefix, &session, deadline, &mut warnings).await {
++        Ok(found) => found,
++        Err(e) => {
++            log::warn!("crash recovery could not read its entries: {e}");
++            warnings.push(Warning::ReadFailed(e));
++            Vec::new()
++        }
++    };
++    Opened { store: Store::new(Some(db), session, None), recovered, warnings }
++}
++
++/// Claim every entry of a session that is gone for `session`, then read them.
++async fn take_over(
++    db: &IdbDatabase,
++    app: &str,
++    prefix: &str,
++    session: &str,
++    deadline: f64,
++    warnings: &mut Vec<Warning>,
++) -> Result<Vec<Recovered>, String> {
++    // Two tabs opened together each wait here for the other's claim, so an entry is taken once.
++    let _claim = locks::exclusive(&format!("{app}.recovery.claim"), deadline).await?;
++    let running = locks::held(prefix).await;
++
++    let tx = db.transaction_with_str_and_mode(ENTRIES, IdbTransactionMode::Readonly).map_err(js)?;
++    let req = tx.object_store(ENTRIES).map_err(js)?.open_cursor().map_err(js)?;
++    let mut scanned: Vec<(JsValue, JsValue, Option<Blob>)> = Vec::new();
++    let mut listed = Vec::new();
++    let mut next = request(&req);
++    loop {
++        let value = before(&next.promise, deadline).await?;
++        if value.is_null() {
++            break;
++        }
++        let cursor = value.dyn_into::<IdbCursorWithValue>().map_err(|_| "IndexedDB returned no cursor")?;
++        let key = cursor.key().map_err(js)?;
++        let v = cursor.value().map_err(js)?;
++        let blob = field(&v, "bytes").dyn_into::<Blob>().ok();
++        listed.push(Listed {
++            name: field(&v, "name").as_string().unwrap_or_else(|| "Untitled".into()),
++            session: field(&v, "session").as_string().unwrap_or_default(),
++            saved_at: field(&v, "savedAt").as_f64().unwrap_or(0.0),
++            size: blob.as_ref().map(Blob::size),
++        });
++        scanned.push((key, v, blob));
++        // Ask for the next row before continuing; Blob reads wait until the scan is done, since
++        // awaiting them here would let the transaction close.
++        next = request(&req);
++        cursor.continue_().map_err(js)?;
++    }
++
++    let plan = plan(&listed, session, running.as_deref(), MAX_LOAD_BYTES);
++    warnings.extend(plan.warnings);
++    if plan.load.is_empty() && plan.damaged.is_empty() {
++        return Ok(Vec::new());
++    }
++    // Read the copies before claiming them: claiming rewrites each entry, and Safari then drops
++    // the file behind the Blob it handed out ("The object can not be found here").
++    let mut contents = Vec::new();
++    for &i in &plan.load {
++        if let (_, _, Some(blob)) = &scanned[i] {
++            let buffer = before(&blob.array_buffer(), deadline).await?;
++            contents.push((i, Uint8Array::new(&buffer).to_vec()));
++        }
++    }
++    let tx = db.transaction_with_str_and_mode(ENTRIES, IdbTransactionMode::Readwrite).map_err(js)?;
++    let store = tx.object_store(ENTRIES).map_err(js)?;
++    for &i in &plan.load {
++        let (key, value, _) = &scanned[i];
++        Reflect::set(value, &JsValue::from_str("session"), &JsValue::from_str(session)).map_err(js)?;
++        store.put_with_key(value, key).map_err(js)?;
++    }
++    for &i in &plan.damaged {
++        store.delete(&scanned[i].0).map_err(js)?;
++    }
++    committed(&tx, deadline).await?;
++
++    let mut found = Vec::new();
++    for (i, bytes) in contents {
++        let (key, value, _) = &scanned[i];
++        found.push(Recovered {
++            key: key.as_string().unwrap_or_default(),
++            name: listed[i].name.clone(),
++            path: field(value, "path").as_string(),
++            meta: field(value, "meta").as_string(),
++            revision: field(value, "revision").as_f64().unwrap_or(0.0) as u64,
++            saved_at: listed[i].saved_at,
++            bytes,
++        });
++    }
++    Ok(found)
++}
++
++impl Store {
++    fn new(db: Option<IdbDatabase>, session: String, unavailable: Option<String>) -> Self {
++        Store(Rc::new(Inner { db, session, unavailable, written: RefCell::new(Vec::new()), waker: RefCell::new(None) }))
++    }
++
++    /// This page load's id.
++    pub fn session(&self) -> &str {
++        &self.0.session
++    }
++
++    /// A key for a new entry of this session: `<session>-<id>`, where `id` is unique in the app
++    /// (a document id).
++    pub fn key(&self, id: impl std::fmt::Display) -> String {
++        format!("{}-{id}", self.0.session)
++    }
++
++    /// Whether copies can be kept at all (`false`: [`Opened::warnings`] says why).
++    pub fn is_available(&self) -> bool {
++        self.0.db.is_some()
++    }
++
++    /// Where copies are kept, as the user knows it.
++    pub fn location(&self) -> &'static str {
++        "browser storage"
++    }
++
++    /// Called after each write finishes (pass the UI's "repaint", so an idle page picks the
++    /// result up).
++    pub fn set_waker(&self, wake: impl Fn() + 'static) {
++        *self.0.waker.borrow_mut() = Some(Rc::new(wake));
++    }
++
++    /// Create or replace entry `key` with `snapshot` as `revision`, in the background. An error
++    /// here means nothing was queued; otherwise the outcome comes from [`Store::take_written`].
++    /// Writes to one key land in the order they were made.
++    pub fn put(&self, key: &str, revision: u64, snapshot: Snapshot<'_>) -> Result<(), String> {
++        let db = match (&self.0.db, &self.0.unavailable) {
++            (Some(db), _) => db.clone(),
++            (None, Some(e)) => return Err(format!("browser storage is unavailable: {e}")),
++            (None, None) => return Err("browser storage is unavailable".into()),
++        };
++        let record = record(&snapshot, revision, &self.0.session)?;
++        let tx = db.transaction_with_str_and_mode(ENTRIES, IdbTransactionMode::Readwrite).map_err(js)?;
++        let queued = tx.object_store(ENTRIES).and_then(|s| s.put_with_key(&record, &JsValue::from_str(key)));
++        if let Err(e) = queued {
++            let _ = tx.abort();
++            return Err(js(e));
++        }
++        let inner = self.0.clone();
++        let key = key.to_string();
++        wasm_bindgen_futures::spawn_local(async move {
++            let result = committed(&tx, js_sys::Date::now() + TIMEOUT_MS).await;
++            if let Err(e) = &result {
++                log::warn!("recovery copy {key} was not written: {e}");
++            }
++            inner.written.borrow_mut().push(Written { key, revision, result });
++            let wake = inner.waker.borrow().clone();
++            if let Some(wake) = wake {
++                wake();
++            }
++        });
++        Ok(())
++    }
++
++    /// The writes that finished since the last call, in the order they finished.
++    pub fn take_written(&self) -> Vec<Written> {
++        std::mem::take(&mut self.0.written.borrow_mut())
++    }
++
++    /// Delete entry `key` (its document was saved or closed), in the background. A missing entry
++    /// is no error; a failure is only logged, since the entry is then offered again next time,
++    /// which loses nothing.
++    pub fn remove(&self, key: &str) {
++        let Some(db) = self.0.db.clone() else { return };
++        let key = key.to_string();
++        let tx = match db.transaction_with_str_and_mode(ENTRIES, IdbTransactionMode::Readwrite) {
++            Ok(tx) => tx,
++            Err(e) => return log::warn!("could not remove recovery copy {key}: {}", js(e)),
++        };
++        if let Err(e) = tx.object_store(ENTRIES).and_then(|s| s.delete(&JsValue::from_str(&key))) {
++            let _ = tx.abort();
++            return log::warn!("could not remove recovery copy {key}: {}", js(e));
++        }
++        wasm_bindgen_futures::spawn_local(async move {
++            if let Err(e) = committed(&tx, js_sys::Date::now() + TIMEOUT_MS).await {
++                log::warn!("could not remove recovery copy {key}: {e}");
++            }
++        });
++    }
++}
++
++fn record(s: &Snapshot<'_>, revision: u64, session: &str) -> Result<Object, String> {
++    let o = Object::new();
++    let blob = Blob::new_with_u8_array_sequence(&Array::of1(&Uint8Array::from(s.bytes))).map_err(js)?;
++    let text = |v: Option<&str>| v.map_or(JsValue::NULL, JsValue::from_str);
++    for (k, v) in [
++        ("name", JsValue::from_str(s.name)),
++        ("path", text(s.path)),
++        ("meta", text(s.meta)),
++        ("revision", JsValue::from_f64(revision as f64)),
++        ("session", JsValue::from_str(session)),
++        ("savedAt", JsValue::from_f64(js_sys::Date::now())),
++        ("bytes", blob.into()),
++    ] {
++        Reflect::set(&o, &JsValue::from_str(k), &v).map_err(js)?;
++    }
++    Ok(o)
++}
+diff --git a/crates/web-recovery/src/tests.rs b/crates/web-recovery/src/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..71b51ff952aace6ffc78f9f4159679afef7b34d1
+--- /dev/null
++++ b/crates/web-recovery/src/tests.rs
+@@ -0,0 +1,49 @@
++use crate::plan::{Listed, Plan, plan};
++use crate::{Warning, now_ms};
++
++fn entry(name: &str, session: &str, saved_at: f64, size: Option<f64>) -> Listed {
++    Listed { name: name.into(), session: session.into(), saved_at, size }
++}
++
++#[test]
++fn running_sessions_and_our_own_are_left_alone() {
++    let listed = [entry("mine", "me", 1.0, Some(1.0)), entry("open tab", "other", 2.0, Some(1.0)), entry("crashed", "gone", 3.0, Some(1.0))];
++    let p = plan(&listed, "me", Some(&["other".to_string()]), 100.0);
++    assert_eq!(p, Plan { load: vec![2], damaged: vec![], warnings: vec![] });
++}
++
++#[test]
++fn without_web_locks_only_our_own_entries_are_skipped() {
++    let listed = [entry("mine", "me", 1.0, Some(1.0)), entry("other", "other", 2.0, Some(1.0))];
++    assert_eq!(plan(&listed, "me", None, 100.0).load, vec![1]);
++}
++
++#[test]
++fn newest_first_within_the_byte_budget() {
++    let listed = [entry("old", "a", 1.0, Some(60.0)), entry("new", "b", 3.0, Some(60.0)), entry("mid", "c", 2.0, Some(30.0))];
++    let p = plan(&listed, "me", Some(&[]), 100.0);
++    assert_eq!(p.load, vec![1, 2]);
++    assert_eq!(p.warnings, vec![Warning::TooLarge { name: "old".into() }]);
++}
++
++#[test]
++fn damaged_copies_are_reported_and_deleted_but_not_a_running_tabs() {
++    let listed = [entry("broken", "gone", 1.0, None), entry("busy", "other", 1.0, None)];
++    let p = plan(&listed, "me", Some(&["other".to_string()]), 100.0);
++    assert_eq!(p.damaged, vec![0]);
++    assert!(p.load.is_empty());
++    assert_eq!(p.warnings, vec![Warning::Damaged { name: "broken".into() }]);
++}
++
++#[test]
++fn warnings_read_as_sentences() {
++    assert_eq!(
++        Warning::TooLarge { name: "Poster".into() }.to_string(),
++        "Poster was not recovered: the recovered documents are larger than this page reads at once"
++    );
++}
++
++#[test]
++fn the_clock_runs() {
++    assert!(now_ms() > 1.0e12);
++}
+diff --git a/crates/web-recovery/tests/browser.rs b/crates/web-recovery/tests/browser.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d486f56bd80b80bbc9d47ed85f0b320acd8a6426
+--- /dev/null
++++ b/crates/web-recovery/tests/browser.rs
+@@ -0,0 +1,164 @@
++//! Real IndexedDB and Web Locks: `cargo test -p craft-web-recovery --target wasm32-unknown-unknown`
++//! with `wasm-bindgen-test-runner` as the runner and a browser driver (`SAFARIDRIVER`,
++//! `CHROMEDRIVER` or `GECKODRIVER`).
++#![cfg(target_arch = "wasm32")]
++#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++
++use std::cell::Cell;
++use std::rc::Rc;
++
++use craft_web_recovery::{Snapshot, Store, Warning, Written, open};
++use js_sys::{Function, Promise};
++use wasm_bindgen::JsValue;
++use wasm_bindgen_futures::JsFuture;
++use wasm_bindgen_test::*;
++
++wasm_bindgen_test_configure!(run_in_browser);
++
++/// A database of its own for each test.
++fn app(test: &str) -> String {
++    format!("test-{test}-{}", js_sys::Math::random().to_bits())
++}
++
++async fn run_js(body: &str, db: &str) -> JsValue {
++    let f = Function::new_with_args("db", body);
++    let p: Promise = f.call1(&JsValue::NULL, &JsValue::from_str(db)).unwrap().into();
++    JsFuture::from(p).await.unwrap()
++}
++
++/// Entries as a crashed session left them: one good copy, one damaged.
++async fn leave_crashed(app: &str) {
++    run_js(
++        "return new Promise((ok, fail) => {
++            const r = indexedDB.open(db, 1);
++            r.onupgradeneeded = () => r.result.createObjectStore('entries');
++            r.onerror = () => fail(r.error);
++            r.onsuccess = () => {
++                const d = r.result, tx = d.transaction('entries', 'readwrite'), s = tx.objectStore('entries');
++                s.put({name: 'Crashed', path: '/docs/a.craft', meta: '{\"zoom\":2}', revision: 7, session: 'gone',
++                       savedAt: Date.now(), bytes: new Blob([new Uint8Array([1, 2, 3])])}, 'gone-1');
++                s.put({name: 'Broken', session: 'gone', savedAt: 1, bytes: 'not a blob'}, 'gone-2');
++                tx.oncomplete = () => { d.close(); ok(); };
++                tx.onerror = () => fail(tx.error);
++            };
++        })",
++        &format!("{app}.recovery"),
++    )
++    .await;
++}
++
++async fn keys(app: &str) -> Vec<String> {
++    let v = run_js(
++        "return new Promise((ok, fail) => {
++            const r = indexedDB.open(db, 1);
++            r.onupgradeneeded = () => r.result.createObjectStore('entries');
++            r.onsuccess = () => {
++                const d = r.result, q = d.transaction('entries').objectStore('entries').getAllKeys();
++                q.onsuccess = () => { d.close(); ok(q.result); };
++                q.onerror = () => fail(q.error);
++            };
++        })",
++        &format!("{app}.recovery"),
++    )
++    .await;
++    js_sys::Array::from(&v).iter().filter_map(|k| k.as_string()).collect()
++}
++
++async fn sleep(ms: i32) {
++    let p = Promise::new(&mut |ok, _| {
++        web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&ok, ms).unwrap();
++    });
++    JsFuture::from(p).await.unwrap();
++}
++
++async fn written(store: &Store, n: usize) -> Vec<Written> {
++    let mut all = Vec::new();
++    for _ in 0..200 {
++        all.extend(store.take_written());
++        if all.len() >= n {
++            return all;
++        }
++        sleep(25).await;
++    }
++    panic!("only {} of {n} writes finished", all.len());
++}
++
++fn snap(bytes: &[u8]) -> Snapshot<'_> {
++    Snapshot { name: "Doc", path: None, meta: None, bytes }
++}
++
++#[wasm_bindgen_test]
++async fn a_crashed_sessions_copies_are_recovered_once() {
++    let app = app("crashed");
++    leave_crashed(&app).await;
++    let first = open(&app).await;
++    assert_eq!(first.warnings, vec![Warning::Damaged { name: "Broken".into() }]);
++    assert_eq!(first.recovered.len(), 1);
++    let r = &first.recovered[0];
++    assert_eq!((r.key.as_str(), r.name.as_str(), r.path.as_deref(), r.meta.as_deref()), ("gone-1", "Crashed", Some("/docs/a.craft"), Some("{\"zoom\":2}")));
++    assert_eq!((r.revision, r.bytes.as_slice()), (7, &[1u8, 2, 3][..]));
++    // The damaged copy is gone; the recovered one stays until the app removes it.
++    assert_eq!(keys(&app).await, vec!["gone-1".to_string()]);
++    // A second tab doesn't take what the first (still running) recovered.
++    let second = open(&app).await;
++    assert!(second.recovered.is_empty());
++    assert!(second.warnings.is_empty());
++}
++
++#[wasm_bindgen_test]
++async fn writes_are_acknowledged_after_commit_and_wake_the_app() {
++    let app = app("write");
++    let opened = open(&app).await;
++    let store = opened.store;
++    assert!(store.is_available());
++    let woken = Rc::new(Cell::new(0));
++    let w = woken.clone();
++    store.set_waker(move || w.set(w.get() + 1));
++    let key = store.key(1);
++    store.put(&key, 1, snap(&[1])).unwrap();
++    store.put(&key, 2, snap(&[2, 2])).unwrap();
++    let done = written(&store, 2).await;
++    assert_eq!(done.iter().map(|w| (w.key.as_str(), w.revision, w.result.is_ok())).collect::<Vec<_>>(), vec![(key.as_str(), 1, true), (key.as_str(), 2, true)]);
++    assert_eq!(woken.get(), 2);
++    assert_eq!(keys(&app).await, vec![key.clone()]);
++    store.remove(&key);
++    for _ in 0..200 {
++        if keys(&app).await.is_empty() {
++            return;
++        }
++        sleep(25).await;
++    }
++    panic!("the entry was not removed");
++}
++
++#[wasm_bindgen_test]
++async fn a_running_tabs_copies_are_left_alone() {
++    let app = app("running");
++    let a = open(&app).await;
++    a.store.put(&a.store.key("x"), 1, snap(b"mine")).unwrap();
++    written(&a.store, 1).await;
++    let b = open(&app).await;
++    assert!(b.recovered.is_empty());
++    assert_ne!(a.store.session(), b.store.session());
++}
++
++/// The key → bytes map: writes land in order, a reopened map reads them back, a failed delete is
++/// not needed to be tested here.
++#[wasm_bindgen_test]
++async fn kv_keeps_entries_across_a_reopen() {
++    let name = app("kv");
++    let (kv, first) = craft_web_recovery::open_kv(&name, |_| {}).await.unwrap();
++    assert!(first.is_empty());
++    kv.put("a/one", &[1, 2, 3]);
++    kv.put("a/two", &[4]);
++    kv.put("a/one", &[9, 9]);
++    kv.delete("a/two");
++    // Let the queue drain.
++    for _ in 0..50 {
++        sleep(20).await;
++    }
++    assert_eq!(kv.take_error(), None);
++    let (_kv2, again) = craft_web_recovery::open_kv(&name, |_| {}).await.unwrap();
++    assert_eq!(again, vec![("a/one".to_string(), vec![9u8, 9])]);
++}
++

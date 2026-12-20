@@ -4,25 +4,25 @@
     tools/prepare.py <app> --src <checkout dir> --out <result dir> [--manifest manifest.json] [--force]
 
 Writes <result dir>/result.json and prints `build=true|false` for $GITHUB_OUTPUT:
-- each patch is an upstream PR (`pr`), a branch (`branch`: "owner/repo:branch") or both; its commits are the
-  non-merge commits between storytold's main and the patch head, cherry-picked in order;
-- a patch whose PR merged before the release, or whose commits are all already in the release (same patch id),
-  is dropped; when every patch is dropped the app needs no override (`status: upstream`);
-- a library override (`libs`: "owner/repo:branch") is used by an app whose patches depend on that branch (its
-  Cargo.lock has `git+https://github.com/<owner>/<repo>?branch=<branch>#<commit>`): its lock entries are moved
-  to the branch's newest commit in the checkout, so a library fix rebuilds every app that uses it without touching
-  the app patches (the web build isn't `--locked`, so cargo itself adds a dependency the library gained);
-- `id` hashes the release tag, the applied commits and the library commits, so the same inputs never build twice:
+- each patch is an upstream PR (`pr`) or a patch file in this repository (`patch`: one squashed diff against the
+  release it was made for). A PR is cherry-picked from storytold's main; a file is applied with `git apply --3way`;
+- a patch whose PR merged before the release, or whose file's change is already in the release (it applies in
+  reverse), is dropped; when every patch is dropped the app needs no override (`status: upstream`);
+- a library override (`libs`) is a patch file on top of one storytold commit of the library. The result is a local
+  git repository `<result dir>/libs/<repo>` with one branch per override and fixed commit dates, so a commit id
+  only depends on the inputs. Builds reach it through a git `insteadOf` for `https://github.com/<branch's owner>/<repo>`
+  (tools/build.sh). An app that depends on a library branch (its Cargo.lock has
+  `git+https://github.com/<owner>/<repo>?branch=<branch>#<commit>`) has its lock entries moved to that commit
+  (the web build isn't `--locked`, so cargo itself adds a dependency the library gained);
+- `id` hashes the release tag, the patch files and the library commits, so the same inputs never build twice:
   `build=false` when the manifest already has that id (unless --force).
 A patch that doesn't apply fails the run; the mirror then serves storytold's release without patches.
-Our patch branches come from Gitea; storytold's releases and PRs from GitHub.
+Everything comes from storytold on GitHub plus the files in this repository.
 Needs git. GH_TOKEN is optional, for a higher GitHub API limit (only public data is read).
 """
-import argparse, hashlib, json, os, re, subprocess, sys, urllib.parse, urllib.request
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, urllib.parse, urllib.request
 
 UPSTREAM = "storytold"
-# Where our forks (the `branch` patches and `libs`) live.
-FORKS = "https://gitea.zuujis.com"
 # A release version becomes a git ref, a release name here and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,46 +60,63 @@ def is_ancestor(src, commit, tag):
     return git(src, "merge-base", "--is-ancestor", commit, tag, check=False).returncode == 0
 
 
-def patch_commits(src, app, patch):
-    """The patch's commits (oldest first), and a label for it."""
-    if "branch" in patch:
-        repo, _, branch = patch["branch"].partition(":")
-        git(src, "fetch", "-q", f"{FORKS}/{repo}.git", branch)
-        label = patch["branch"]
-    else:
-        git(src, "fetch", "-q", "origin", f"pull/{patch['pr']}/head")
-        label = f"{UPSTREAM}/{app}#{patch['pr']}"
+def pr_commits(src, app, patch):
+    """A PR's commits (oldest first), and a label for it."""
+    git(src, "fetch", "-q", "origin", f"pull/{patch['pr']}/head")
     head = git(src, "rev-parse", "FETCH_HEAD").stdout.strip()
     base = git(src, "merge-base", head, "origin/main").stdout.strip()
     commits = git(src, "rev-list", "--reverse", "--no-merges", f"{base}..{head}").stdout.split()
-    return label, commits
+    return f"{UPSTREAM}/{app}#{patch['pr']}", commits
 
 
-# Owners our repos lived under before; patch branches made then still name them in Cargo.toml/Cargo.lock.
-MOVED_FROM = ("zuujiscom",)
+def patch_path(name):
+    path = os.path.realpath(os.path.join(ROOT, name))
+    if not path.startswith(os.path.join(ROOT, "patches") + os.sep) or not os.path.isfile(path):
+        sys.exit(f"{name}: not a file under patches/")
+    return path
 
 
-def move_lib_owner(src, repo):
-    """Rewrite git links to `repo` under a former owner (MOVED_FROM) to its current owner, in every Cargo.toml and
-    Cargo.lock of the checkout, so builds never fetch from the old organization."""
-    owner, _, name = repo.partition("/")
-    pattern = re.compile(r"https://github\.com/(?:" + "|".join(map(re.escape, MOVED_FROM)) + r")/" + re.escape(name) + r"(?=[?\"#/.])")
-    for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs if d not in (".git", "target")]
-        for f in files:
-            if f in ("Cargo.toml", "Cargo.lock"):
-                path = os.path.join(root, f)
-                text = open(path).read()
-                moved = pattern.sub(f"https://github.com/{owner}/{name}", text)
-                if moved != text:
-                    open(path, "w").write(moved)
+def sha256(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
-def lib_uses(src, libs):
-    """Point this checkout's Cargo.lock at each library override's newest commit; the ones used:
-    [{lib, branch, why, commit, packages}]."""
-    for lib in libs.values():
-        move_lib_owner(src, lib["branch"].partition(":")[0])
+# Fixed so that a library commit id only depends on its inputs.
+FIXED = {"GIT_AUTHOR_NAME": "craft-web-overrides", "GIT_AUTHOR_EMAIL": "craft-web-overrides@users.noreply.github.com",
+         "GIT_COMMITTER_NAME": "craft-web-overrides", "GIT_COMMITTER_EMAIL": "craft-web-overrides@users.noreply.github.com",
+         "GIT_AUTHOR_DATE": "2001-01-01T00:00:00+0000", "GIT_COMMITTER_DATE": "2001-01-01T00:00:00+0000"}
+
+
+def build_libs(libs, out):
+    """Makes <out>/libs/<repo>: storytold's library at each override's base commit plus its patch file, one branch
+    per override. Returns {override name: commit}."""
+    commits, repos = {}, {}
+    for name, lib in sorted(libs.items()):
+        branch = lib["branch"].partition(":")[2]
+        repo = lib["branch"].partition(":")[0].partition("/")[2]
+        path = os.path.join(out, "libs", repo)
+        if repo not in repos:
+            shutil.rmtree(path, ignore_errors=True)
+            os.makedirs(path)
+            subprocess.run(["git", "init", "-q", path], check=True)
+            repos[repo] = path
+        if not re.fullmatch(r"[0-9a-f]{40}", lib["base"]):
+            sys.exit(f"library override {name}: base is not a commit")
+        git(path, "fetch", "-q", "--depth", "1", f"https://github.com/{lib['upstream']}.git", lib["base"])
+        git(path, "-c", "advice.detachedHead=false", "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD")
+        r = subprocess.run(["git", "-C", path, "apply", "--index", patch_path(lib["patch"])], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"library override {name}: its patch doesn't apply to {lib['base'][:10]}\n{r.stderr}")
+        r = subprocess.run(["git", "-C", path, "commit", "-q", "-m", f"{name}: {lib.get('why', '')[:200]}"],
+                           capture_output=True, text=True, env={**os.environ, **FIXED})
+        if r.returncode != 0:
+            sys.exit(f"library override {name}: commit failed\n{r.stderr}")
+        commits[name] = git(path, "rev-parse", "HEAD").stdout.strip()
+    return commits
+
+
+def lib_uses(src, libs, commits):
+    """Point this checkout's Cargo.lock at each library override's commit; the ones used:
+    [{lib, branch, why, commit, packages, patch}]."""
     lock_path = os.path.join(src, "Cargo.lock")
     lock = open(lock_path).read() if os.path.exists(lock_path) else ""
     uses = []
@@ -114,15 +131,26 @@ def lib_uses(src, libs):
                 packages.append(current)
         if not packages:
             continue
-        r = subprocess.run(["git", "ls-remote", f"{FORKS}/{repo}.git", f"refs/heads/{branch}"], capture_output=True, text=True)
-        commit = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else None
-        if not commit:
-            sys.exit(f"library override {lib['branch']}: branch not found\n{r.stderr}")
-        lock = re.sub(re.escape(source) + r"[0-9a-f]{40}", source + commit, lock)
-        uses.append({"lib": name, "branch": lib["branch"], "why": lib.get("why", ""), "commit": commit, "packages": sorted(set(packages))})
+        lock = re.sub(re.escape(source) + r"[0-9a-f]{40}", source + commits[name], lock)
+        uses.append({"lib": name, "branch": lib["branch"], "why": lib.get("why", ""), "commit": commits[name],
+                     "packages": sorted(set(packages)), "patch": sha256(patch_path(lib["patch"]))})
     if uses:
         open(lock_path, "w").write(lock)
     return uses
+
+
+def apply_patch_file(src, patch, tag):
+    """Applies one patch file to the checkout and commits it. Returns the file's sha256, or None when the release
+    already has the change."""
+    path = patch_path(patch["patch"])
+    if git(src, "apply", "--reverse", "--check", path, check=False).returncode == 0:
+        return None
+    r = git(src, "apply", "--3way", "--index", path, check=False)
+    if r.returncode != 0:
+        git(src, "reset", "-q", "--hard", "HEAD")
+        sys.exit(f"{patch['patch']} doesn't apply to {tag}; update the patch or drop it.\n{r.stdout}{r.stderr}")
+    git(src, "commit", "-q", "-m", f"Override: {patch['patch']}")
+    return sha256(path)
 
 
 def main():
@@ -150,16 +178,20 @@ def main():
 
     applied, dropped = [], []
     for patch in patches:
-        if "pr" in patch:
-            pr = api(f"repos/{UPSTREAM}/{a.app}/pulls/{patch['pr']}")
-            if pr.get("merged_at") and pr.get("merge_commit_sha") and is_ancestor(a.src, pr["merge_commit_sha"], tag):
-                dropped.append({"patch": f"{UPSTREAM}/{a.app}#{patch['pr']}", "reason": f"merged, in {tag}"})
-                continue
-        label, commits = patch_commits(a.src, a.app, patch)
+        if "patch" in patch:
+            digest = apply_patch_file(a.src, patch, tag)
+            if digest is None:
+                dropped.append({"patch": patch["patch"], "reason": f"already in {tag}"})
+            else:
+                applied.append({"patch": patch["patch"], "why": patch.get("why", ""), "sha256": digest})
+            continue
+        pr = api(f"repos/{UPSTREAM}/{a.app}/pulls/{patch['pr']}")
+        if pr.get("merged_at") and pr.get("merge_commit_sha") and is_ancestor(a.src, pr["merge_commit_sha"], tag):
+            dropped.append({"patch": f"{UPSTREAM}/{a.app}#{patch['pr']}", "reason": f"merged, in {tag}"})
+            continue
+        label, commits = pr_commits(a.src, a.app, patch)
         # `git cherry` marks a commit whose change is already in the release with "-".
         present = {line[2:] for line in git(a.src, "cherry", "HEAD", commits[-1], f"{commits[0]}~1").stdout.splitlines() if line.startswith("- ")} if commits else set()
-        # A patch based on a release tag that sits off main ("Release x.y.z" commits) carries that
-        # tag's own commits too; they are already in the release.
         todo = [c for c in commits if c not in present and not is_ancestor(a.src, c, tag)]
         if not todo:
             dropped.append({"patch": label, "reason": f"already in {tag}"})
@@ -171,9 +203,14 @@ def main():
                 sys.exit(f"{label}: commit {c[:10]} doesn't apply to {tag}; update the patch or drop it.\n{r.stdout}{r.stderr}")
         applied.append({"patch": label, "why": patch.get("why", ""), "commits": todo})
 
-    libs = lib_uses(a.src, overrides.get("libs", {})) if applied else []
+    libs = []
+    if applied and overrides.get("libs"):
+        lib_commits = build_libs(overrides["libs"], a.out)
+        libs = lib_uses(a.src, overrides["libs"], lib_commits)
+        if libs:
+            git(a.src, "commit", "-q", "-a", "-m", "Override: library commits")
     version = tag.lstrip("v")
-    inputs = [tag, [p["commits"] for p in applied]] + ([[u["commit"] for u in libs]] if libs else [])
+    inputs = [tag, [p.get("sha256") or p["commits"] for p in applied]] + ([[[u["commit"], u["patch"]] for u in libs]] if libs else [])
     ident = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:8]
     result = {"app": a.app, "tag": tag, "version": version, "id": ident, "applied": applied, "dropped": dropped, "libs": libs,
               "head": git(a.src, "rev-parse", "HEAD").stdout.strip(),

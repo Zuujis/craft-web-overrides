@@ -1,0 +1,616 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index c373cbba2091651214db0f0abbe963c8c3361a9f..adbb447e74209afbfc34d750176d09e8cbc74f4e 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -982,6 +982,7 @@ dependencies = [
+  "cadcraft-ui-egui",
+  "craft-web-api",
+  "craft-web-host",
++ "craft-web-recovery",
+  "eframe",
+  "egui",
+  "js-sys",
+@@ -1462,6 +1463,11 @@ dependencies = [
+  "egui",
+ ]
+ 
++[[package]]
++name = "craft-codepage"
++version = "0.1.0"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-dwg#e187f91d49c751bbbc346c9a31b2d16f77c3b5cc"
++
+ [[package]]
+ name = "craft-codepage"
+ version = "0.1.0"
+@@ -1521,7 +1527,7 @@ dependencies = [
+ [[package]]
+ name = "craft-dwg"
+ version = "0.1.0"
+-source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-dwg#e187f91d49c751bbbc346c9a31b2d16f77c3b5cc"
+ dependencies = [
+  "acadrust",
+  "craft-dxf",
+@@ -1531,9 +1537,9 @@ dependencies = [
+ [[package]]
+ name = "craft-dxf"
+ version = "0.1.0"
+-source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-dwg#e187f91d49c751bbbc346c9a31b2d16f77c3b5cc"
+ dependencies = [
+- "craft-codepage",
++ "craft-codepage 0.1.0 (git+https://github.com/zuujis-craft/craft-libs?branch=web-dwg)",
+  "encoding_rs",
+  "kurbo",
+  "log",
+@@ -1719,7 +1725,7 @@ version = "0.1.0"
+ source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+ dependencies = [
+  "chrono",
+- "craft-codepage",
++ "craft-codepage 0.1.0 (git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c)",
+  "encoding_rs",
+ ]
+ 
+@@ -1911,7 +1917,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273
+ dependencies = [
+  "accesskit",
+  "craft-behavior",
+- "craft-codepage",
++ "craft-codepage 0.1.0 (git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c)",
+  "craft-font-catalog",
+  "craft-fonts-build",
+  "craft-host",
+@@ -2088,6 +2094,18 @@ dependencies = [
+  "web-sys",
+ ]
+ 
++[[package]]
++name = "craft-web-recovery"
++version = "0.1.0"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-recovery#fd0185e93481032512b73a87c836ff3fa7b8c2b6"
++dependencies = [
++ "js-sys",
++ "log",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "web-sys",
++]
++
+ [[package]]
+ name = "craft-win32"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 451d1b5eeacae44c1473f482eaa98dfcc15359b8..64784134a94622dd08b7d9d1efc03ba1cf19602b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -16,8 +16,10 @@ repository = "https://github.com/storytold/cadcraft"
+ # internal
+ cadcraft-geom = { path = "crates/geom" }
+ # DXF tags: the shared reader and writer (moved from crates/dxf; craft-libs#791).
+-craft-dxf = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+-craft-dwg = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
++# The web build's DWG bridge: storytold's revision below plus our commit that builds it for wasm32. craft-dxf
++# comes from the same branch, so the bridge and CADCraft share one set of DXF types.
++craft-dxf = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-dwg" }
++craft-dwg = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-dwg" }
+ craft-shx = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+ craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+ craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+diff --git a/apps/cadcraft-web/Cargo.toml b/apps/cadcraft-web/Cargo.toml
+index 93247b3f3591bc68809efbd1a74fb36cb125f194..a7b605c8849ba64559233c882cfadff34a69fd5d 100644
+--- a/apps/cadcraft-web/Cargo.toml
++++ b/apps/cadcraft-web/Cargo.toml
+@@ -32,6 +32,8 @@ serde_json = { workspace = true }
+ web-sys = { version = "0.3", features = ["HtmlInputElement", "FileList", "File"] }
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
++# Crash-recovery copies in IndexedDB (craft-libs).
++craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }
+ eframe = { workspace = true, features = ["persistence", "wgpu", "accesskit"] }
+ wasm-bindgen = "0.2"
+ wasm-bindgen-futures = "0.4"
+diff --git a/apps/cadcraft-web/src/autosave.rs b/apps/cadcraft-web/src/autosave.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cc91eb0ec32755a454beb4ddeb6b76746632cd2
+--- /dev/null
++++ b/apps/cadcraft-web/src/autosave.rs
+@@ -0,0 +1,131 @@
++//! Crash recovery in the browser: drawings with unsaved changes are kept as DXF copies in
++//! IndexedDB (craft-libs' `craft-web-recovery`: one store per tab session, held by a Web Lock so
++//! a second tab leaves a running tab's copies alone). The engine's autosaver decides what to
++//! write ([`cadcraft_engine::autosave::Autosaver::plan_urgent`]); this carries it out at most
++//! every [`EVERY`] seconds and when the tab is hidden. Copies left by tabs that are gone fill
++//! Drawing Recovery at start. A copy goes when its drawing is saved or closed, or discarded in
++//! Drawing Recovery. The page asks "Leave site?" while a drawing has unsaved changes.
++
++use std::cell::Cell;
++use std::collections::HashMap;
++use std::rc::Rc;
++
++use cadcraft_engine::autosave::{Autosaver, Job, Recoverable};
++use cadcraft_ui_egui::CadApp;
++use craft_web_recovery::{HiddenHook, Opened, Recovered, Snapshot, Store, UnloadGuard};
++
++/// The least time between two autosave passes (seconds).
++const EVERY: f64 = 10.0;
++/// The autosave "folder" the engine builds copy names under; only the file name part is used.
++const DIR: &str = "browser";
++
++/// The store and the copies earlier tabs left (see [`open`]).
++pub struct Startup {
++    pub store: Store,
++    pub recovered: Vec<Recovered>,
++    pub warnings: Vec<String>,
++}
++
++pub async fn open() -> Startup {
++    let Opened { store, recovered, warnings } = craft_web_recovery::open("cadcraft").await;
++    Startup { store, recovered, warnings: warnings.iter().map(ToString::to_string).collect() }
++}
++
++/// Put the copies from earlier tabs into Drawing Recovery (newest first) and start autosaving.
++pub fn install(app: &mut CadApp, startup: Startup) -> WebAutosave {
++    for w in &startup.warnings {
++        log::warn!("crash recovery: {w}");
++    }
++    for r in &startup.recovered {
++        app.recovery.items.push(Recoverable {
++            path: r.key.clone(),
++            drawing: r.name.clone(),
++            modified: (r.saved_at / 1000.0) as u64,
++            bytes: r.bytes.len() as u64,
++        });
++        app.recovery.data.insert(r.key.clone(), r.bytes.clone());
++    }
++    if !startup.recovered.is_empty() {
++        let n = startup.recovered.len();
++        app.set_status(format!("{n} drawing{} recovered from this browser: see Drawing Recovery.", if n == 1 { "" } else { "s" }));
++    }
++    app.autosave = Some(Autosaver::new(startup.store.session().to_string()));
++    WebAutosave::new(startup.store)
++}
++
++pub struct WebAutosave {
++    store: Store,
++    /// Drawing uid by store key, for the writes in flight.
++    keys: HashMap<String, u64>,
++    last: f64,
++    unsaved: Rc<Cell<bool>>,
++    hidden: Rc<Cell<bool>>,
++    _guard: Option<UnloadGuard>,
++    _hook: Option<HiddenHook>,
++}
++
++impl WebAutosave {
++    fn new(store: Store) -> Self {
++        let unsaved = Rc::new(Cell::new(false));
++        let hidden = Rc::new(Cell::new(false));
++        let flag = unsaved.clone();
++        let _guard = UnloadGuard::new(move || flag.get()).map_err(|e| log::warn!("unload guard: {e}")).ok();
++        let flag = hidden.clone();
++        let _hook = HiddenHook::new(move || flag.set(true)).map_err(|e| log::warn!("hidden hook: {e}")).ok();
++        Self { store, keys: HashMap::new(), last: f64::NEG_INFINITY, unsaved, hidden, _guard, _hook }
++    }
++
++    /// Every frame (hidden ticks too): handle Drawing Recovery's discards, take in finished
++    /// writes, and write what changed if the interval is up or the tab was just hidden.
++    pub fn tick(&mut self, app: &mut CadApp, ctx: &egui::Context) {
++        for key in std::mem::take(&mut app.recovery.discarded) {
++            self.store.remove(&key);
++        }
++        let Some(saver) = app.autosave.as_mut() else { return };
++        for w in self.store.take_written() {
++            if let Err(e) = &w.result {
++                log::warn!("recovery copy not written: {e}");
++                if let Some(uid) = self.keys.remove(&w.key) {
++                    saver.forget_written(uid);
++                }
++            }
++        }
++        self.unsaved.set(app.session.docs.iter().any(|d| d.is_dirty()));
++        let now = ctx.input(|i| i.time);
++        let hidden = self.hidden.replace(false);
++        if !hidden && now - self.last < EVERY {
++            if self.unsaved.get() {
++                ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY - (now - self.last)));
++            }
++            return;
++        }
++        self.last = now;
++        for job in saver.plan_urgent(&app.session, craft_web_recovery::now_ms() / 1000.0, DIR) {
++            match job {
++                Job::Delete { path } => self.store.remove(&key_of(&path)),
++                Job::Write { uid, path, doc } => {
++                    let key = key_of(&path);
++                    let Some(hooks) = cadcraft_engine::cmd::file::io() else { continue };
++                    let name = app.session.docs.iter().find(|d| d.uid == uid).map_or_else(|| "Drawing".to_string(), |d| d.title.clone());
++                    let result = (hooks.write)(&doc, "autosave.dxf")
++                        .and_then(|bytes| self.store.put(&key, 0, Snapshot { name: &name, path: None, meta: None, bytes: &bytes }));
++                    match result {
++                        Ok(()) => {
++                            self.keys.insert(key, uid);
++                        }
++                        Err(e) => {
++                            log::warn!("recovery copy not stored: {e}");
++                            saver.forget_written(uid);
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
++
++/// The store key of an autosave path: its file name (a copy adopted from Drawing Recovery is
++/// already just the key).
++fn key_of(path: &str) -> String {
++    path.rsplit('/').next().unwrap_or(path).to_string()
++}
+diff --git a/apps/cadcraft-web/src/main.rs b/apps/cadcraft-web/src/main.rs
+index eb44505c834a5635d339b154f3d64b823deaf454..af2de1ff192d872855eccd905196dacc8ec9be29 100644
+--- a/apps/cadcraft-web/src/main.rs
++++ b/apps/cadcraft-web/src/main.rs
+@@ -17,6 +17,8 @@ pub mod download;
+ #[cfg(target_arch = "wasm32")]
+ mod file_providers;
+ #[cfg(target_arch = "wasm32")]
++mod autosave;
++#[cfg(target_arch = "wasm32")]
+ mod host;
+ 
+ #[cfg(any(target_arch = "wasm32", test))]
+@@ -36,7 +38,14 @@ mod web {
+     /// `prefers-reduced-motion` (it stays
+     /// live, so View ▸ Accessibility ▸ Animation Effects ▸ Use System Setting follows a change),
+     /// and the document title last written to the page.
+-    struct Shell(CadApp, crate::upload::Inbox, Option<crate::host::Bridge>, Option<web_sys::MediaQueryList>, Option<String>);
++    struct Shell(
++        CadApp,
++        crate::upload::Inbox,
++        Option<crate::host::Bridge>,
++        Option<web_sys::MediaQueryList>,
++        Option<String>,
++        crate::autosave::WebAutosave,
++    );
+ 
+     impl eframe::App for Shell {
+         /// Runs one frame: takes in files dropped on or picked for the page, drains the background
+@@ -52,6 +61,7 @@ mod web {
+             self.0.logic(ctx);
+             report_open_error(&mut self.0, self.2.as_ref());
+             crate::file_providers::publish(&self.0.file_providers);
++            self.5.tick(&mut self.0, ctx);
+             let drawing = self.0.session.state().ok();
+             crate::push_title(&mut self.4, drawing.map(|d| d.title.as_str()), drawing.is_some_and(|d| d.is_dirty()), set_page_title);
+             // The crate suppresses duplicates, so reporting after every logic callback
+@@ -133,6 +143,9 @@ mod web {
+ 
+     pub fn start() {
+         eframe::WebLogger::init(log::LevelFilter::Info).ok();
++        // There is no child process on the web, so DWG is read and written here. The browser's
++        // sandbox is what contains the decoder: a hostile drawing can end this page, nothing more.
++        cadcraft_io::dwg_worker::allow_in_process();
+         cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
+             read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
+             write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
+@@ -182,6 +195,10 @@ mod web {
+         }
+         let app_bridge = bridge.clone();
+         wasm_bindgen_futures::spawn_local(async move {
++            // Read the copies earlier tabs left before the app is built, so Drawing Recovery has
++            // them at launch. Embedded (`?host=parent`) the parent owns the drawings: no copies.
++            let startup = crate::autosave::open().await;
++            let mut startup = Some(startup);
+             let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+             let mut options = eframe::WebOptions::default();
+             if query().contains("webgl")
+@@ -214,6 +231,11 @@ mod web {
+                         if let Some(prefs) = cc.storage.and_then(|s| s.get_string(cadcraft_ui_egui::PREFS_KEY)) {
+                             app.load_prefs(&prefs);
+                         }
++                        // Restoring the saved system variables edits the new drawing; it has no unsaved
++                        // changes of the user's, so it must not look dirty (no copy, no "Leave site?").
++                        if let Ok(st) = app.session.state_mut() {
++                            st.saved = st.doc.clone();
++                        }
+                         if let Some(layout) = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY))
+                             && let Err(error) = crate::panel_layout::restore(&mut app.ui, &layout)
+                         {
+@@ -243,7 +265,9 @@ mod web {
+                             bridge.post_ready();
+                         });
+                         let reduced_motion = web_sys::window().and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten());
+-                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None)))
++                        let Some(startup) = startup.take() else { return Err("recovery store missing".into()) };
++                        let recovery = crate::autosave::install(&mut app, startup);
++                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None, recovery)))
+                     }),
+                 )
+                 .await;
+diff --git a/apps/cadcraft-web/src/upload.rs b/apps/cadcraft-web/src/upload.rs
+index 33f45d0a6cb0d770682e5560c9ea007c7a6313f4..7811d3e9fb84ee33bdaa36ddd63f1cf20140edcd 100644
+--- a/apps/cadcraft-web/src/upload.rs
++++ b/apps/cadcraft-web/src/upload.rs
+@@ -17,8 +17,9 @@ use web_sys::js_sys;
+ 
+ /// The hidden file input (one at a time; a cancelled pick leaves it until the next one).
+ const INPUT_ID: &str = "cadcraft_open_input";
+-/// What the picker offers: the formats OPEN reads, and the SHX fonts drawings name.
+-const ACCEPT: &str = ".dxf,.dwg,.pdf,.shx";
++/// What the picker offers: the formats OPEN reads (a .dwt drawing template is DWG content), and
++/// the SHX fonts drawings name.
++const ACCEPT: &str = ".dxf,.dwg,.dwt,.pdf,.shx";
+ 
+ /// Most files taken from one pick.
+ const MAX_PICKED: u32 = 64;
+diff --git a/crates/engine/src/autosave.rs b/crates/engine/src/autosave.rs
+index c9109cb69217499bfa472d43f2dd94ef29c2e7a6..805334651473e1b50c17b01f872bf6205b4f530f 100644
+--- a/crates/engine/src/autosave.rs
++++ b/crates/engine/src/autosave.rs
+@@ -282,6 +282,19 @@ impl Autosaver {
+         jobs
+     }
+ 
++    /// [`Autosaver::plan`] writing every drawing with changes not yet autosaved now (the web build
++    /// calls this on its own timer and when the tab is hidden).
++    pub fn plan_urgent(&mut self, s: &Session, now: f64, dir: &str) -> Vec<Job> {
++        self.plan_with(s, now, 1, dir, true)
++    }
++
++    /// Drawing `uid`'s autosave was not stored: count it as not autosaved, so the next plan writes it again.
++    pub fn forget_written(&mut self, uid: u64) {
++        if let Some(t) = self.docs.get_mut(&uid) {
++            t.written = None;
++        }
++    }
++
+     /// Seconds from `now` until the next autosave is due, if one is waiting.
+     pub fn next_due(&self, now: f64, minutes: u32) -> Option<f64> {
+         if minutes == 0 {
+diff --git a/crates/io/Cargo.toml b/crates/io/Cargo.toml
+index 1dddcea022ba95f1f3b10661a41e6528086b30e3..722da1f3c7e273b5fab420bdb2ae592494ad42c2 100644
+--- a/crates/io/Cargo.toml
++++ b/crates/io/Cargo.toml
+@@ -37,5 +37,5 @@ craft-pdf = { workspace = true, features = ["read"] }
+ # Inspect DWG output only where craft-dwg builds its native bridge. An unconditional
+ # dev-dependency also builds acadrust during --all-targets, breaking FreeBSD aarch64 (#2526).
+ # Use the same fork revision as craft-dwg so these fixtures exercise its DWG representation.
+-[target.'cfg(not(any(target_arch = "wasm32", all(target_os = "freebsd", target_arch = "aarch64"))))'.dev-dependencies]
++[target.'cfg(not(all(target_os = "freebsd", target_arch = "aarch64")))'.dev-dependencies]
+ acadrust = { git = "https://github.com/storytold/acadrust.git", rev = "468b9d8e317755209020d5d3f2f1c8a76210c47f" }
+diff --git a/crates/ui-egui/src/autosave.rs b/crates/ui-egui/src/autosave.rs
+index dc2f6d4f474e3205d94f1b3a8a131a6b5d078b62..8cececd76f67a6f4652e09b297502d077eebc01e 100644
+--- a/crates/ui-egui/src/autosave.rs
++++ b/crates/ui-egui/src/autosave.rs
+@@ -1,7 +1,9 @@
+ //! Autosave and Drawing Recovery in the app. The engine decides what to write and writes it
+ //! ([`cadcraft_engine::autosave`]); this runs it every frame, keeps SAVETIME, SAVEFILEPATH and ISAVEBAK with
+ //! the preferences, and shows the Drawing Recovery list after a crash: each autosaved drawing can
+-//! be opened (as an unsaved copy) or discarded. On the web there is no autosave yet.
++//! be opened (as an unsaved copy) or discarded. On the web the copies live in browser storage
++//! (the web app keeps them): it lists them here with their bytes ([`Recovery::data`]) and takes
++//! back what was discarded ([`Recovery::discarded`]); an opened copy is adopted by the autosaver.
+ 
+ use cadcraft_engine::autosave::{self, Recoverable};
+ use egui::{RichText, vec2};
+@@ -56,6 +58,10 @@ pub struct GpuNotice {
+ #[derive(Clone, Debug, Default)]
+ pub struct Recovery {
+     pub items: Vec<Recoverable>,
++    /// Web: the copy of each item not in a file, by its `path` (a browser-storage key).
++    pub data: std::collections::HashMap<String, Vec<u8>>,
++    /// Web: items discarded since the host last looked (their `path`).
++    pub discarded: Vec<String>,
+ }
+ 
+ impl CadApp {
+@@ -77,8 +83,14 @@ impl CadApp {
+     /// saved or closed, so a second crash doesn't lose it.
+     pub fn recover_item(&mut self, i: usize) -> Result<(), String> {
+         let item = self.recovery.items.get(i).cloned().ok_or("no such recovery file")?;
+-        let r = self.run("recover", json!({ "path": item.path, "copy": true, "title": item.drawing }))?;
++        let params = match self.recovery.data.get(&item.path) {
++            // Kept in browser storage, not in a file: autosave copies are DXF.
++            Some(bytes) => json!({ "data": cadcraft_engine::cmd::file::base64_encode(bytes), "name": "autosave.dxf", "copy": true, "title": item.drawing }),
++            None => json!({ "path": item.path, "copy": true, "title": item.drawing }),
++        };
++        let r = self.run("recover", params)?;
+         self.recovery.items.remove(i);
++        self.recovery.data.remove(&item.path);
+         if let (Some(saver), Some(uid)) = (&mut self.autosave, r.get("uid").and_then(Value::as_u64)) {
+             saver.adopt(&self.session, uid, &item.path);
+         }
+@@ -91,9 +103,13 @@ impl CadApp {
+     /// Delete recovery item `i`'s file.
+     pub fn discard_item(&mut self, i: usize) {
+         if i < self.recovery.items.len() {
+-            let _item = self.recovery.items.remove(i);
+-            #[cfg(not(target_arch = "wasm32"))]
+-            autosave::discard(&_item.path);
++            let item = self.recovery.items.remove(i);
++            if self.recovery.data.remove(&item.path).is_some() {
++                self.recovery.discarded.push(item.path);
++            } else {
++                #[cfg(not(target_arch = "wasm32"))]
++                autosave::discard(&item.path);
++            }
+         }
+     }
+ 
+@@ -249,6 +265,8 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
+     }
+     if later {
+         app.recovery.items.clear();
++        // Web: the copies stay in browser storage and are offered again next time.
++        app.recovery.data.clear();
+     }
+     if open.is_some() || discard.is_some() || later {
+         ctx.request_repaint();
+diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
+index 3f9fc6015ec07a563ba9d5ce5b68e5b53e46f6dc..5d2a0f1cb6a8180e0ce997dca9b989ccf348f3de 100644
+--- a/crates/ui-egui/src/menus.rs
++++ b/crates/ui-egui/src/menus.rs
+@@ -402,14 +402,20 @@ fn should_pick_file_path(id: &str, params: &Value) -> bool {
+ 
+ /// A user's QSAVE: a drawing with no file yet picks one, and saving over a file that would lose
+ /// content asks first ([`crate::save_loss`]), then saving over a file another program changed
+-/// ([`crate::save_changed`]). `None` lets the engine save. JSON calls carry params and never get
+-/// here; they report the loss in their result, and the engine refuses the changed file.
++/// ([`crate::save_changed`]). Where there is no file system, a drawing opened from its contents
++/// saves back as the file it came from ([`CadApp::own_file_name`]). `None` lets the engine save.
++/// JSON calls carry params and never get here; they report the loss in their result, and the
++/// engine refuses the changed file.
+ fn user_qsave(app: &mut CadApp) -> Option<Result<Value, String>> {
+     if app.file_providers.enabled() {
+         return Some(crate::file_provider_app::save(app, false));
+     }
+     if app.session.state().is_ok_and(|s| s.path.is_none()) {
+-        return run_ui_command(app, "ui.saveas", &Value::Null);
++        let Some(name) = app.own_file_name() else { return run_ui_command(app, "ui.saveas", &Value::Null) };
++        if app.hold_lossy_save() {
++            return Some(Ok(Value::Null));
++        }
++        return Some(app.run("qsave", json!({ "path": name })));
+     }
+     if app.hold_lossy_save() {
+         return Some(Ok(Value::Null));
+diff --git a/crates/ui-egui/src/save_loss.rs b/crates/ui-egui/src/save_loss.rs
+index d639ecdfed8187a9dfc5086d9a106a97aafade52..7bd7257067457b99e9f7ec3f4f7c16689a319e67 100644
+--- a/crates/ui-egui/src/save_loss.rs
++++ b/crates/ui-egui/src/save_loss.rs
+@@ -69,11 +69,23 @@ impl Pending {
+ }
+ 
+ impl CadApp {
++    /// Where there is no file system (the web), a drawing opened from its contents has no path
++    /// but still has a file: the DWG, DXF or DWT it came as. Its name, when Save writes that file.
++    pub(crate) fn own_file_name(&self) -> Option<String> {
++        if !self.services.no_file_system {
++            return None;
++        }
++        let st = self.session.state().ok().filter(|st| st.path.is_none())?;
++        let extension = std::path::Path::new(&st.title).extension()?;
++        ["dwg", "dxf", "dwt"].iter().any(|d| extension.eq_ignore_ascii_case(d)).then(|| st.title.clone())
++    }
++
+     /// Hold a user's QSAVE of the active drawing if it would lose content the user hasn't agreed
+     /// to lose, and ask. Returns whether it was held.
+     pub fn hold_lossy_save(&mut self) -> bool {
++        let own = self.own_file_name();
+         let Ok(st) = self.session.state() else { return false };
+-        let (uid, Some(path)) = (st.uid, st.path.clone()) else { return false };
++        let (uid, Some(path)) = (st.uid, st.path.clone().or(own)) else { return false };
+         let lost = loss_on_save(&self.session, &path);
+         if lost.is_empty() {
+             return false;
+@@ -105,10 +117,14 @@ impl CadApp {
+             }
+             (Choice::SaveAnyway, Some(i)) => {
+                 self.activate_doc(i);
++                // A drawing opened from its contents has no path for QSAVE to find.
++                let own = self.own_file_name();
+                 let path = loss.path.clone();
+                 self.save_loss_accepted = Some(loss);
+-                // A file another program changed meanwhile is asked about next.
+-                if !self.hold_changed_save(&path, crate::save_changed::Save::Qsave) {
++                if let Some(name) = own {
++                    let _ = self.run("qsave", json!({ "path": name }));
++                } else if !self.hold_changed_save(&path, crate::save_changed::Save::Qsave) {
++                    // A file another program changed meanwhile is asked about next.
+                     let _ = self.run("qsave", json!({}));
+                 }
+             }
+@@ -161,6 +177,16 @@ pub fn prompt(app: &mut CadApp, ctx: &egui::Context) {
+     let path = std::path::Path::new(pending.path());
+     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| pending.path().to_string());
+     let backup = backup_path(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
++    // Without a file system there is no file on disk, and no backup, to speak of.
++    let on_disk = (!app.services.no_file_system).then(|| {
++        if save_keeps_current(path) {
++            crate::tf!("The current file is kept as {name} until the next save.", name = backup)
++        } else if isavebak() {
++            crate::tf!("The current file doesn't look whole, so {name} stays as it is and the current file will be replaced.", name = backup)
++        } else {
++            crate::tl!("Backup copies are off, so the current file will be replaced.").to_string()
++        }
++    });
+     let mut choice = None;
+     crate::modal::instant(ctx, egui::Id::unique("cc_save_loss_prompt")).show(ctx, |ui| {
+         ui.set_width(420.0);
+@@ -174,14 +200,9 @@ pub fn prompt(app: &mut CadApp, ctx: &egui::Context) {
+             Keeps::Dxf => crate::tl!("DXF keeps them. Use Save As to keep them in the drawing."),
+         };
+         ui.label(RichText::new(keeps).color(t.text_dim));
+-        let on_disk = if save_keeps_current(path) {
+-            crate::tf!("The current file is kept as {name} until the next save.", name = backup)
+-        } else if isavebak() {
+-            crate::tf!("The current file doesn't look whole, so {name} stays as it is and the current file will be replaced.", name = backup)
+-        } else {
+-            crate::tl!("Backup copies are off, so the current file will be replaced.").to_string()
+-        };
+-        ui.label(RichText::new(on_disk).color(t.text_dim));
++        if let Some(on_disk) = &on_disk {
++            ui.label(RichText::new(on_disk).color(t.text_dim));
++        }
+         ui.add_space(10.0);
+         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+             let size = vec2(96.0, 22.0);
+diff --git a/crates/ui-egui/tests/save_loss.rs b/crates/ui-egui/tests/save_loss.rs
+index 4e09597aef219f7c6aac7f450521e0a160942b82..a09f6bca2e765efb3989cb80b37e0f4cc65be6d1 100644
+--- a/crates/ui-egui/tests/save_loss.rs
++++ b/crates/ui-egui/tests/save_loss.rs
+@@ -127,3 +127,53 @@ fn a_hostile_list_of_types_is_capped() {
+     assert!(s.ends_with("42 more types"), "{s}");
+     cleanup(&path);
+ }
++
++/// As [`opened`], but as the web opens a drawing: from its contents, with no path and no file
++/// system. The name is a path here so that this native test can see what was written.
++fn opened_from_contents(tag: &str, file: &str, types: &[&str]) -> (CadApp, PathBuf) {
++    let (_, written) = opened(tag, &[]);
++    let name = written.with_file_name(file);
++    let _ = std::fs::remove_file(&written);
++    let mut d = Drawing::new_metric();
++    for t in types {
++        d.add(&Space::Model, Common::default(), unknown(t)).unwrap();
++    }
++    let mut s = Session::empty();
++    let i = s.open_drawing(d, "unused", None);
++    s.docs[i].title = name.to_string_lossy().into_owned();
++    let services = Services { no_file_system: true, ..Services::default() };
++    (CadApp::new(s, services), name)
++}
++
++#[test]
++fn without_a_file_system_save_writes_the_file_the_drawing_came_from() {
++    for file in ["Plan.dwg", "Plan.DXF", "Title block.dwt"] {
++        let (mut app, name) = opened_from_contents("own", file, &[]);
++        menus::activate(&mut app, "qsave");
++        assert!(app.save_loss.is_none());
++        assert!(name.exists(), "{file} is written under its own name");
++        let st = app.session.state().unwrap();
++        assert_eq!(st.path.as_deref(), Some(&*name.to_string_lossy()));
++        assert!(!st.is_dirty());
++        cleanup(&name);
++    }
++}
++
++#[test]
++fn without_a_file_system_a_lossy_save_still_asks_first() {
++    let (mut app, name) = opened_from_contents("ownloss", "Plan.dwg", &["MLINE"]);
++    menus::activate(&mut app, "qsave");
++    assert_eq!(app.save_loss.as_ref().map(Pending::summary).as_deref(), Some("1 MLINE"));
++    assert!(!name.exists(), "nothing is written before the answer");
++
++    app.answer_save_loss(Choice::Cancel);
++    assert!(!name.exists());
++
++    menus::activate(&mut app, "qsave");
++    app.answer_save_loss(Choice::SaveAnyway);
++    assert!(name.exists());
++
++    menus::activate(&mut app, "qsave");
++    assert!(app.save_loss.is_none(), "already agreed to");
++    cleanup(&name);
++}

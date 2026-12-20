@@ -74,6 +74,17 @@ export BUILD_DATE BUILD_SHA "${prefix}_VERSION=$version" "${prefix}_BUILD_DATE=$
 export CARGO_INCREMENTAL=0
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$src=/build/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo"
 
+# Our library overrides: prepare.py built them as local repositories under <result dir>/libs, and cargo reaches them
+# through the GitHub address the patched apps name.
+export CARGO_NET_GIT_FETCH_WITH_CLI=true
+n=${GIT_CONFIG_COUNT:-0}
+for lib in "$out"/libs/*/; do
+  [ -d "$lib/.git" ] || continue
+  export "GIT_CONFIG_KEY_$n=url.file://${lib%/}.insteadOf" "GIT_CONFIG_VALUE_$n=https://github.com/zuujis-craft/$(basename "$lib")"
+  n=$((n + 1))
+  export GIT_CONFIG_COUNT=$n
+done
+
 # Dependencies come from the Gitea copy where it has every commit the app pins (nearer than GitHub), else GitHub.
 if [ -n "${GITEA:-}" ] && [ -f Cargo.lock ]; then
   n=${GIT_CONFIG_COUNT:-0}

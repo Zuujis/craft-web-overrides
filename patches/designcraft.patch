@@ -1,0 +1,317 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 52b763253a474c0258fe91c54fb597d3a1de74b6..7114f86678c1b5ace156b233dab1a6c5e5f6af13 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2388,6 +2388,18 @@ dependencies = [
+  "wayland-protocols",
+ ]
+ 
++[[package]]
++name = "craft-web-recovery"
++version = "0.1.0"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-recovery#fd0185e93481032512b73a87c836ff3fa7b8c2b6"
++dependencies = [
++ "js-sys",
++ "log",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "web-sys",
++]
++
+ [[package]]
+ name = "craft-win32"
+ version = "0.1.0"
+@@ -3032,6 +3044,7 @@ dependencies = [
+ name = "designcraft-web"
+ version = "0.23.0"
+ dependencies = [
++ "craft-web-recovery",
+  "designcraft-engine",
+  "designcraft-format",
+  "designcraft-ui-egui",
+diff --git a/apps/designcraft-web/Cargo.toml b/apps/designcraft-web/Cargo.toml
+index 49ace652d2c4e6e12f4bfbbb66e7006f83857390..c89312ee3ca7d759a26bdf479e1bd0269b82aeed 100644
+--- a/apps/designcraft-web/Cargo.toml
++++ b/apps/designcraft-web/Cargo.toml
+@@ -27,6 +27,8 @@ serde_json = { workspace = true }
+ # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
+ eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
+ rfd = { workspace = true }
++# Crash-recovery copies in IndexedDB (craft-libs).
++craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }
+ wasm-bindgen = "0.2"
+ wasm-bindgen-futures = "0.4"
+ js-sys = "0.3"
+diff --git a/apps/designcraft-web/src/main.rs b/apps/designcraft-web/src/main.rs
+index b2a61625e5726d1cbafbfb3b732a14d3d74d7905..0b486959a0ab777fc69a337d1420e4282c61fe56 100644
+--- a/apps/designcraft-web/src/main.rs
++++ b/apps/designcraft-web/src/main.rs
+@@ -12,6 +12,7 @@
+ //!   chooses);
+ //! - the Preferences dialog's settings live in the browser's local storage (`prefs_store`), as
+ //!   the desktop app keeps them in `prefs.json`;
++//! - unsaved documents are copied to IndexedDB and offered back after a crash or reload (`recovery`);
+ //! - dropped files are read asynchronously by `web::WebShell` and delivered through the inbox;
+ //! - linked graphics can't be read from their paths (an IDML's Links folder): they show as
+ //!   missing, and relink from files handed over instead (Links › Relink… and Relink to Folder…
+@@ -30,6 +31,9 @@
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod browser_policy;
+ 
++#[cfg(target_arch = "wasm32")]
++mod recovery;
++
+ #[cfg(target_arch = "wasm32")]
+ mod web;
+ 
+diff --git a/apps/designcraft-web/src/recovery.rs b/apps/designcraft-web/src/recovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bfad40a8552bc84199d35e9c1cb9593892b6d34c
+--- /dev/null
++++ b/apps/designcraft-web/src/recovery.rs
+@@ -0,0 +1,149 @@
++//! Crash recovery in the browser: while a document has unsaved changes a copy of it is kept in
++//! IndexedDB (craft-libs' `craft-web-recovery`: one store per tab session, held by a Web Lock so a
++//! second tab leaves a running tab's copies alone, a write counted only once IndexedDB has
++//! committed it). The desktop keeps its copies in a recovery folder (`file.recovery.save` on a
++//! timer, `designcraft_engine::recovery`), which the browser doesn't have.
++//!
++//! Startup reads the copies of tabs that are gone before the app is built and reopens them as
++//! unsaved documents, as `file.recovery.open` does on the desktop. A copy goes when its document
++//! is saved, closed or reverted to its saved state.
++
++use std::collections::HashMap;
++
++use craft_web_recovery::{Opened, Recovered, Snapshot, Store};
++use designcraft_engine::{DocState, Session};
++
++/// The least time between two rounds of copies while documents are being edited (milliseconds):
++/// encoding runs on the page.
++const EVERY_MS: f64 = 10_000.0;
++
++/// What [`open`] found, for the app to be built with.
++pub struct Startup {
++    pub store: Store,
++    pub recovered: Vec<Recovered>,
++    pub warnings: Vec<String>,
++}
++
++pub async fn open() -> Startup {
++    let Opened { store, recovered, warnings } = craft_web_recovery::open("designcraft").await;
++    Startup { store, recovered, warnings: warnings.iter().map(ToString::to_string).collect() }
++}
++
++/// Reopen every copy in `session` as an unsaved document → the copies now open (document uid,
++/// store key, revision) and a message for the status bar.
++pub fn restore(session: &mut Session, recovered: &[Recovered]) -> (Vec<(u64, String, u64)>, Option<String>) {
++    let mut adopted = Vec::new();
++    let mut names = Vec::new();
++    // Newest first: open the oldest first, so the newest ends up the active document.
++    for r in recovered.iter().rev() {
++        match designcraft_engine::cmd::from_bytes(&r.bytes) {
++            Ok(doc) => {
++                let mut st = DocState::new(doc, r.path.clone());
++                // Unsaved: the file it was saved to (if any) is older than this copy.
++                st.saved_doc = std::sync::Arc::new((*st.doc).clone());
++                st.bump_revision();
++                let (uid, revision) = (st.uid, st.revision);
++                session.add_document(st);
++                adopted.push((uid, r.key.clone(), revision));
++                names.push(r.name.clone());
++            }
++            Err(e) => log::warn!("recovery copy “{}” could not be opened: {e}", r.name),
++        }
++    }
++    let message = match names.as_slice() {
++        [] => None,
++        [one] => Some(format!("Recovered “{one}” from this browser. Save it to keep it.")),
++        many => Some(format!("Recovered {} documents from this browser. Save them to keep them.", many.len())),
++    };
++    (adopted, message)
++}
++
++/// One open document's copy.
++struct Entry {
++    key: String,
++    /// The revision last handed to the store.
++    queued: Option<u64>,
++}
++
++/// The copies of the open documents, kept up to date once per frame and when the tab is hidden.
++pub struct WebRecovery {
++    store: Store,
++    /// By document uid.
++    entries: HashMap<u64, Entry>,
++    last: f64,
++}
++
++impl WebRecovery {
++    pub fn new(store: Store, adopted: Vec<(u64, String, u64)>) -> Self {
++        let entries = adopted.into_iter().map(|(uid, key, revision)| (uid, Entry { key, queued: Some(revision) })).collect();
++        Self { store, entries, last: f64::NEG_INFINITY }
++    }
++
++    /// Wake an idle page when a write finishes, so its outcome is picked up.
++    pub fn set_waker(&self, ctx: &egui::Context) {
++        let ctx = ctx.clone();
++        self.store.set_waker(move || ctx.request_repaint());
++    }
++
++    /// Whether any open document has unsaved changes (New Document's preview isn't one yet).
++    pub fn unsaved(session: &Session) -> bool {
++        let preview = session.new_document_preview();
++        session.documents().iter().any(|d| d.is_dirty() && preview != Some(d.uid))
++    }
++
++    /// Write what changed, at most once every [`EVERY_MS`]; `now` writes it at once (the tab is
++    /// being hidden, the last moment the browser promises before it may discard the page).
++    pub fn tick(&mut self, session: &Session, ctx: Option<&egui::Context>, now: bool) {
++        for w in self.store.take_written() {
++            if let Err(e) = w.result {
++                log::warn!("recovery copy not written: {e}");
++                // Write the same revision again at the next interval.
++                if let Some(entry) = self.entries.values_mut().find(|entry| entry.key == w.key && entry.queued == Some(w.revision)) {
++                    entry.queued = None;
++                }
++            }
++        }
++        let preview = session.new_document_preview();
++        let docs = session.documents();
++        // Saved, closed or back at its saved state: the copy goes.
++        let gone: Vec<u64> =
++            self.entries.keys().copied().filter(|uid| !docs.iter().any(|d| d.uid == *uid && d.is_dirty() && preview != Some(d.uid))).collect();
++        for uid in gone {
++            if let Some(entry) = self.entries.remove(&uid) {
++                self.store.remove(&entry.key);
++            }
++        }
++        let changed: Vec<&DocState> = docs
++            .iter()
++            .filter(|d| d.is_dirty() && preview != Some(d.uid) && self.entries.get(&d.uid).is_none_or(|e| e.queued != Some(d.revision)))
++            .collect();
++        if changed.is_empty() {
++            return;
++        }
++        let clock = craft_web_recovery::now_ms();
++        if !now && clock - self.last < EVERY_MS {
++            if let Some(ctx) = ctx {
++                ctx.request_repaint_after(std::time::Duration::from_secs_f64((EVERY_MS - (clock - self.last)) / 1000.0));
++            }
++            return;
++        }
++        self.last = clock;
++        for d in changed {
++            // A data merge preview is not the document: copy the template, as Save does.
++            let bytes = match designcraft_format::save(d.preview_stash.as_deref().unwrap_or(d.doc.as_ref())) {
++                Ok(b) => b,
++                Err(e) => {
++                    log::warn!("recovery copy of “{}” not encoded: {e}", d.title());
++                    continue;
++                }
++            };
++            let store = &self.store;
++            let entry = self.entries.entry(d.uid).or_insert_with(|| Entry { key: store.key(d.uid), queued: None });
++            let name = d.title();
++            match self.store.put(&entry.key, d.revision, Snapshot { name: &name, path: d.path.as_deref(), meta: None, bytes: &bytes }) {
++                Ok(()) => entry.queued = Some(d.revision),
++                Err(e) => log::warn!("recovery copy of “{name}” not stored: {e}"),
++            }
++        }
++    }
++}
+diff --git a/apps/designcraft-web/src/web.rs b/apps/designcraft-web/src/web.rs
+index 29a91a0f1b791624086e1d85e36d896ecfd36354..a2c0db7d2694fa0d2aa0ba35f8dd759e942c4c5e 100644
+--- a/apps/designcraft-web/src/web.rs
++++ b/apps/designcraft-web/src/web.rs
+@@ -63,6 +63,8 @@ pub fn start() {
+         {
+             create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+         }
++        // Copies of unsaved documents a closed or crashed tab left, read before the app is built.
++        let mut startup = Some(crate::recovery::open().await);
+         let runner = eframe::WebRunner::new();
+         let creator_graphics = graphics.clone();
+         let result = runner
+@@ -99,6 +101,20 @@ pub fn start() {
+                     if has_query_flag(&query(), "sample") {
+                         let _ = app.run("file.newSample", serde_json::json!({}));
+                     }
++                    let Some(st) = startup.take() else { return Err("recovery store missing".into()) };
++                    let mut adopted = Vec::new();
++                    if !has_query_flag(&query(), "sample") {
++                        let (opened, message) = crate::recovery::restore(&mut app.session, &st.recovered);
++                        adopted = opened;
++                        if let Some(m) = message {
++                            app.status(m);
++                        }
++                    }
++                    for w in &st.warnings {
++                        log::warn!("crash recovery: {w}");
++                    }
++                    let recovery = crate::recovery::WebRecovery::new(st.store, adopted);
++                    recovery.set_waker(&cc.egui_ctx);
+                     Ok(Box::new(WebShell {
+                         app,
+                         inbox,
+@@ -107,12 +123,14 @@ pub fn start() {
+                         graphics: creator_graphics,
+                         prefs_sync,
+                         theme_stored,
++                        recovery,
+                     }))
+                 }),
+             )
+             .await;
+         match result {
+             Ok(()) => {
++                install_autosave_hooks(&runner);
+                 if let Err(e) = install_recovery_controls(&runner, &canvas, &graphics) {
+                     graphics_failed(&graphics, GRAPHICS_TITLE, GRAPHICS_MESSAGE, &format!("Couldn't install graphics recovery controls: {e:?}"));
+                     if let Some(shell) = runner.app_mut::<WebShell>()
+@@ -396,6 +414,7 @@ struct WebShell {
+     prefs_sync: PrefsSync,
+     /// The interface theme choice as last written to local storage.
+     theme_stored: Option<String>,
++    recovery: crate::recovery::WebRecovery,
+ }
+ 
+ /// The local storage key of the interface theme choice (`UiState::theme`).
+@@ -417,6 +436,30 @@ impl WebShell {
+     }
+ }
+ 
++/// Ask before leaving with unsaved documents, and write their copies when the tab is hidden.
++/// Both live as long as the page.
++fn install_autosave_hooks(runner: &eframe::WebRunner) {
++    let guard_runner = runner.clone();
++    match craft_web_recovery::UnloadGuard::new(move || {
++        guard_runner.app_mut::<WebShell>().is_some_and(|shell| crate::recovery::WebRecovery::unsaved(&shell.app.session))
++    }) {
++        Ok(guard) => std::mem::forget(guard),
++        Err(e) => log::warn!("couldn't install the unsaved-changes guard: {e}"),
++    }
++    let hidden_runner = runner.clone();
++    match craft_web_recovery::HiddenHook::new(move || {
++        if let Some(mut shell) = hidden_runner.app_mut::<WebShell>() {
++            let shell = &mut *shell;
++            if !shell.graphics.has_failed() {
++                shell.recovery.tick(&shell.app.session, None, true);
++            }
++        }
++    }) {
++        Ok(hook) => std::mem::forget(hook),
++        Err(e) => log::warn!("couldn't install the hidden-tab hook: {e}"),
++    }
++}
++
+ impl eframe::App for WebShell {
+     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+         let graphics = self.graphics.clone();
+@@ -453,6 +496,7 @@ impl eframe::App for WebShell {
+                 ctx.request_repaint_after(d);
+             }
+         }
++        let _ = graphics.run_if_healthy(|| self.recovery.tick(&self.app.session, Some(ctx), false));
+     }
+ 
+     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {

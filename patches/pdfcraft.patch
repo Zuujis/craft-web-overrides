@@ -1,0 +1,663 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 652cc3539fc5011390e9ce260ec446d373c93e97..6edc86c073329acaee6730e54690fe30946c506f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2500,6 +2500,18 @@ dependencies = [
+  "web-sys",
+ ]
+ 
++[[package]]
++name = "craft-web-recovery"
++version = "0.1.0"
++source = "git+https://github.com/zuujis-craft/craft-libs?branch=web-recovery#fd0185e93481032512b73a87c836ff3fa7b8c2b6"
++dependencies = [
++ "js-sys",
++ "log",
++ "wasm-bindgen",
++ "wasm-bindgen-futures",
++ "web-sys",
++]
++
+ [[package]]
+ name = "craft-win32"
+ version = "0.1.0"
+@@ -6735,6 +6747,7 @@ dependencies = [
+  "craft",
+  "craft-web-api",
+  "craft-web-host",
++ "craft-web-recovery",
+  "eframe",
+  "egui",
+  "js-sys",
+diff --git a/apps/pdfcraft-web/Cargo.toml b/apps/pdfcraft-web/Cargo.toml
+index bf4b463d94987ff9badd6227b4b1dd4b1b5e8427..69b3133b2d06334a0a90c4f397f77d46a8d5fc5d 100644
+--- a/apps/pdfcraft-web/Cargo.toml
++++ b/apps/pdfcraft-web/Cargo.toml
+@@ -25,3 +25,5 @@ serde_json = { workspace = true }
+ wasm-bindgen-futures = "0.4"
+ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Url", "UrlSearchParams", "Response", "Event", "MessageEvent", "EventTarget", "CustomEvent", "CustomEventInit"] }
+ js-sys = "0.3"
++# Crash-recovery copies in IndexedDB (craft-libs).
++craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }
+diff --git a/apps/pdfcraft-web/src/main.rs b/apps/pdfcraft-web/src/main.rs
+index a1fe76c62c2cd4a6a32c0f81f31113c5468bdb5d..6450d1c1eebfa45987c88b2b4c92b40923041a70 100644
+--- a/apps/pdfcraft-web/src/main.rs
++++ b/apps/pdfcraft-web/src/main.rs
+@@ -8,20 +8,31 @@
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod api;
+ 
++#[cfg(target_arch = "wasm32")]
++mod recovery;
++
++#[cfg(target_arch = "wasm32")]
++use std::sync::Arc;
++
+ #[cfg(target_arch = "wasm32")]
+ fn main() {
+-    use std::sync::Arc;
+ 
+     use pdfcraft_ui_egui::{AppServices, PdfCraftApp};
+ 
+     let options = eframe::WebOptions { renderer: eframe::Renderer::Glow, ..Default::default() };
+     wasm_bindgen_futures::spawn_local(async move {
+         let Some(canvas) = app_canvas() else { return };
++        // A page framing PdfCraft with `?host=parent` keeps the documents itself. Otherwise read
++        // the copies closed or crashed tabs left, before the app is built.
++        let kept = match query_param("host").as_deref() {
++            Some("parent") => None,
++            _ => Some(recovery::open().await),
++        };
+         let started = eframe::WebRunner::new()
+             .start(
+                 canvas,
+                 options,
+-                Box::new(|cc| {
++                Box::new(move |cc| {
+                     // `settings::open()` is a store over `craft::settings::LocalStorageFiles` on wasm32, with the former PrintCraft key migrated.
+                     let settings = pdfcraft_ui_egui::settings::open();
+                     install_runtime(cc, startup_lang(settings.get().behavior.language.as_deref()))?;
+@@ -50,6 +61,14 @@ fn main() {
+                     );
+                     app.apply_settings(&settings.get());
+                     app.attach_settings(settings);
++                    // Autosave into IndexedDB; the usual "Recover unsaved documents?" dialog offers
++                    // what earlier sessions left.
++                    if let Some(opened) = kept {
++                        let (store, left) = recovery::Sink::new(opened, &cc.egui_ctx);
++                        app.enable_web_recovery(store, left);
++                        // A hidden tab (switched away, phone locked) may be discarded next.
++                        hide_hook(app.autosave_flush.clone(), cc.egui_ctx.clone());
++                    }
+                     // `?file=<url>` opens a PDF from a URL (same-origin or CORS-enabled).
+                     if let Some(url) = query_param("file") {
+                         let opens = opens.clone();
+@@ -111,6 +130,18 @@ fn main() {
+     });
+ }
+ 
++#[cfg(target_arch = "wasm32")]
++fn hide_hook(flush: Arc<std::sync::atomic::AtomicBool>, ctx: egui::Context) {
++    match craft_web_recovery::HiddenHook::new(move || {
++        flush.store(true, std::sync::atomic::Ordering::Relaxed);
++        ctx.request_repaint();
++    }) {
++        // Lives as long as the page.
++        Ok(hook) => std::mem::forget(hook),
++        Err(e) => eframe::web_sys::console::warn_1(&format!("PdfCraft: no hidden-tab hook: {e}").into()),
++    }
++}
++
+ /// The language the interface starts in: the saved preference, else the browser's.
+ #[cfg(target_arch = "wasm32")]
+ fn startup_lang(saved: Option<&str>) -> pdfcraft_ui_egui::i18n::Lang {
+diff --git a/apps/pdfcraft-web/src/recovery.rs b/apps/pdfcraft-web/src/recovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0f0c80342b3bb2401c4bc2163ca8de3320ea9c1
+--- /dev/null
++++ b/apps/pdfcraft-web/src/recovery.rs
+@@ -0,0 +1,88 @@
++//! Crash recovery in the browser: the app's autosave keeps each document's working PDF in
++//! IndexedDB through craft-libs' `craft-web-recovery` (one store per tab session, held by a Web
++//! Lock so a second tab leaves a running tab's copies alone, a write counted only once IndexedDB
++//! has committed it). Startup reads the copies of closed or crashed tabs before the app is built,
++//! so the usual "Recover unsaved documents?" dialog offers them at launch.
++
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::path::PathBuf;
++use std::rc::Rc;
++use std::time::{Duration, UNIX_EPOCH};
++
++use craft_web_recovery::{Opened, Recovered, Snapshot, Store};
++use pdfcraft_ui_egui::{RecoveryEntry, RecoveryMeta, WebRecovery};
++
++pub async fn open() -> Opened {
++    craft_web_recovery::open("pdfcraft").await
++}
++
++pub struct Sink {
++    store: Store,
++    /// Document id -> its entry: a new one, or the recovered entry it adopted.
++    keys: RefCell<HashMap<u64, String>>,
++    /// The bytes of the copies earlier sessions left, by key.
++    left: RefCell<HashMap<String, Vec<u8>>>,
++}
++
++impl Sink {
++    /// The store and the copies earlier sessions left.
++    pub fn new(opened: Opened, ctx: &egui::Context) -> (Rc<Self>, Vec<RecoveryEntry>) {
++        let Opened { store, recovered, warnings } = opened;
++        for warning in &warnings {
++            eframe::web_sys::console::warn_1(&format!("PdfCraft crash recovery: {warning}").into());
++        }
++        let ctx = ctx.clone();
++        store.set_waker(move || ctx.request_repaint());
++        let mut left = HashMap::new();
++        let entries = recovered.into_iter().map(|r| entry_of(r, &mut left)).collect();
++        (Rc::new(Sink { store, keys: RefCell::default(), left: RefCell::new(left) }), entries)
++    }
++}
++
++fn entry_of(r: Recovered, left: &mut HashMap<String, Vec<u8>>) -> RecoveryEntry {
++    let meta = r.meta.as_deref().and_then(|json| serde_json::from_str::<RecoveryMeta>(json).ok()).unwrap_or_else(|| RecoveryMeta {
++        name: r.name,
++        original: r.path.map(PathBuf::from),
++        extension: "pdf".into(),
++        revision: 0,
++        protected: false,
++    });
++    let saved = UNIX_EPOCH + Duration::try_from_secs_f64(r.saved_at / 1000.0).unwrap_or_default();
++    left.insert(r.key.clone(), r.bytes);
++    RecoveryEntry { key: r.key, meta, saved, path: PathBuf::new() }
++}
++
++impl WebRecovery for Sink {
++    fn write(&self, id: u64, meta: &RecoveryMeta, bytes: &[u8]) -> Result<(), String> {
++        let json = serde_json::to_string(meta).map_err(|e| e.to_string())?;
++        let path = meta.original.as_ref().map(|p| p.to_string_lossy().into_owned());
++        let key = self.keys.borrow_mut().entry(id).or_insert_with(|| self.store.key(id)).clone();
++        self.store.put(&key, meta.revision, Snapshot { name: &meta.name, path: path.as_deref(), meta: Some(&json), bytes })
++    }
++
++    fn written(&self) -> Vec<(u64, u64, Result<(), String>)> {
++        let keys = self.keys.borrow();
++        let done = self.store.take_written().into_iter();
++        done.filter_map(|w| keys.iter().find(|(_, key)| **key == w.key).map(|(id, _)| (*id, w.revision, w.result))).collect()
++    }
++
++    fn discard(&self, id: u64) {
++        if let Some(key) = self.keys.borrow_mut().remove(&id) {
++            self.store.remove(&key);
++        }
++    }
++
++    fn read(&self, key: &str) -> Option<Vec<u8>> {
++        self.left.borrow().get(key).cloned()
++    }
++
++    fn adopt(&self, id: u64, key: &str) {
++        self.keys.borrow_mut().insert(id, key.to_string());
++    }
++
++    fn remove(&self, key: &str) {
++        self.left.borrow_mut().remove(key);
++        self.store.remove(key);
++    }
++}
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index d5ff9dfecc120e688b21c56f4083ae586d5e9142..b13a94dba9b3dd6e791adb7480d12aa755684685 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -15,7 +15,7 @@ use std::sync::Arc;
+ 
+ use craft::host::queue::{JobQueue, QueueOptions};
+ use craft::host::{Host, Wake};
+-use craft::platform::autosave::Autosave;
++use crate::recovery::AutosaveTimer as Autosave;
+ #[cfg(not(target_arch = "wasm32"))]
+ use craft::platform::autosave::RecoveryStore;
+ use craft::platform::clipboard::Clipboard;
+@@ -492,6 +492,12 @@ impl PdfCraftApp {
+             recovered,
+             autosave,
+             recovered_paths: Default::default(),
++            #[cfg(target_arch = "wasm32")]
++            autosave_flush: Default::default(),
++            #[cfg(target_arch = "wasm32")]
++            web_recovery: None,
++            #[cfg(target_arch = "wasm32")]
++            recovery_warned: false,
+             native_menu: None,
+             window_menu_bar: Default::default(),
+             window_title: String::new(),
+diff --git a/crates/ui-egui/src/app/files.rs b/crates/ui-egui/src/app/files.rs
+index fffd09ff4f44f50bdf8af42052255f3bbcfb0408..f9bc033f95c941ac6bd24156817967532bd26921 100644
+--- a/crates/ui-egui/src/app/files.rs
++++ b/crates/ui-egui/src/app/files.rs
+@@ -111,7 +111,7 @@ impl PdfCraftApp {
+         self.open_bytes_with_focus(ctx, name, path, bytes, true)
+     }
+ 
+-    pub(super) fn open_bytes_with_focus(
++    pub(crate) fn open_bytes_with_focus(
+         &mut self,
+         ctx: &egui::Context,
+         name: &str,
+@@ -775,6 +775,9 @@ impl PdfCraftApp {
+             Ok(()) if self.password_prompt.is_none() => {
+                 if self.views.len() > before {
+                     self.attach_tab_to_target_group(self.views.len() - 1, target_group);
++                    if let Some(entry) = p.recovered.take() {
++                        self.finish_recovery(&entry);
++                    }
+                 }
+                 if let Some(destination) = after_open {
+                     self.apply_remote_destination(destination);
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 8a35f51cd12d24213b0dd4b7db8c8d00454df1e4..2c26050c0dae531a522fa21756a69afac3eb5236 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -84,6 +84,10 @@ pub use dialogs::properties::PropsTab;
+ pub use editing::SaveTarget;
+ pub use files::{ExtractOptions, FilePurpose, SplitPlan};
+ pub use recovery::AUTOSAVE_SECS;
++#[cfg(target_arch = "wasm32")]
++pub use craft::platform::autosave::{RecoveryEntry, RecoveryMeta};
++#[cfg(target_arch = "wasm32")]
++pub use recovery::WebRecovery;
+ pub use workflows::js_dialogs::JsDialog;
+ pub use workflows::ocr_verify::{OcrVerify, Phase};
+ 
+@@ -686,10 +690,17 @@ pub struct PdfCraftApp {
+     /// Copies an earlier run left, offered for recovery (none on the web, which keeps no recovery folder).
+     pub(crate) recovered: Vec<craft::platform::autosave::RecoveryEntry>,
+     /// When each document is due for its next autosave.
+-    pub(crate) autosave: craft::platform::autosave::Autosave,
++    pub(crate) autosave: recovery::AutosaveTimer,
+     /// Recovered documents whose path came from a recovery sidecar and no save has confirmed
+     /// yet: their first Save asks where, starting at that path, instead of writing it (#3923).
+     recovered_paths: std::collections::HashSet<DocId>,
++    /// Set by the page when the tab is hidden: the next frame writes recovery copies at once.
++    #[cfg(target_arch = "wasm32")]
++    pub autosave_flush: std::sync::Arc<std::sync::atomic::AtomicBool>,
++    #[cfg(target_arch = "wasm32")]
++    web_recovery: Option<std::rc::Rc<dyn recovery::WebRecovery>>,
++    #[cfg(target_arch = "wasm32")]
++    recovery_warned: bool,
+     /// The native menu bar (macOS), while it is installed; the in-window bar shows otherwise.
+     pub(crate) native_menu: Option<craft::menu::NativeMenu>,
+     /// The in-window menu bar's model, kept across passes so its revision moves only when a menu changed.
+diff --git a/crates/ui-egui/src/persist/recovery.rs b/crates/ui-egui/src/persist/recovery.rs
+index cd4c95b07e7486c1801c69b5a2390b77e7c60df6..7f7b3c596290f07f8726e6ad61bdc44a013f4fea 100644
+--- a/crates/ui-egui/src/persist/recovery.rs
++++ b/crates/ui-egui/src/persist/recovery.rs
+@@ -10,14 +10,20 @@
+ //! starting at that path, and later saves write where the user chose (#3923).
+ //!
+ //! Encrypted documents are stored encrypted (the working file is), so recovery never writes
+-//! plaintext of a protected document to disk. The web build has no recovery store.
++//! plaintext of a protected document to disk.
++//!
++//! The web build has no folder: the page hands the app a [`WebRecovery`] (IndexedDB, in
++//! `pdfcraft-web`), and the same timer and "Recover unsaved documents?" dialog work over it.
+ 
+ use std::path::PathBuf;
+ #[cfg(not(target_arch = "wasm32"))]
+ use std::time::SystemTime;
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+-use craft::platform::autosave::{AutosaveDoc, RecoveryEntry, SettingsMode, adopt_legacy_recovery, recovery_dir};
++use craft::platform::autosave::{AutosaveDoc, SettingsMode, adopt_legacy_recovery, recovery_dir};
++use craft::platform::autosave::RecoveryEntry;
++#[cfg(target_arch = "wasm32")]
++use craft::platform::autosave::RecoveryMeta;
+ use craft::ui::dialog::{DialogResult, RecoveredDocument, RecoveryAnswer, RecoveryDialog};
+ 
+ use crate::PdfCraftApp;
+@@ -25,6 +31,122 @@ use crate::PdfCraftApp;
+ /// How often unsaved changes are written to the recovery folder.
+ pub const AUTOSAVE_SECS: f64 = 60.0;
+ 
++/// How often the web build copies unsaved changes: a reload is far likelier there than a crash.
++#[cfg(target_arch = "wasm32")]
++const WEB_AUTOSAVE_SECS: f64 = 10.0;
++
++/// When each document is due for its next autosave.
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) type AutosaveTimer = craft::platform::autosave::Autosave;
++
++/// The web's timer: `craft::platform`'s [`Autosave`](craft::platform::autosave::Autosave) with the
++/// browser's clock, since it takes `std`'s `Instant`, which can't be read on wasm32-unknown-unknown.
++#[cfg(target_arch = "wasm32")]
++#[derive(Default)]
++pub(crate) struct AutosaveTimer {
++    interval: Option<std::time::Duration>,
++    next: Option<web_time::Instant>,
++    saved: std::collections::HashMap<u64, u64>,
++    in_flight: std::collections::HashMap<u64, u64>,
++    due_now: bool,
++    pending: bool,
++}
++
++#[cfg(target_arch = "wasm32")]
++impl AutosaveTimer {
++    pub(crate) fn new(interval: Option<std::time::Duration>) -> Self {
++        Self { interval, ..Self::default() }
++    }
++
++    pub(crate) fn autosave_now(&mut self) {
++        self.due_now = true;
++    }
++
++    pub(crate) fn mark_autosaved(&mut self, id: u64, revision: u64) {
++        self.in_flight.remove(&id);
++        self.saved.insert(id, revision);
++    }
++
++    pub(crate) fn due(&mut self, now: web_time::Instant, docs: impl IntoIterator<Item = craft::platform::autosave::AutosaveDoc>) -> craft::platform::autosave::AutosaveDue {
++        let docs: Vec<_> = docs.into_iter().collect();
++        let dirty = |id: &u64| docs.iter().any(|d| d.id == *id && d.dirty);
++        let mut discard: Vec<u64> = self.saved.keys().chain(self.in_flight.keys()).copied().filter(|id| !dirty(id)).collect();
++        discard.sort_unstable();
++        discard.dedup();
++        for id in &discard {
++            self.forget(*id);
++        }
++        let mut due = craft::platform::autosave::AutosaveDue { save: Vec::new(), discard };
++        let needs = |d: &craft::platform::autosave::AutosaveDoc| d.dirty && self.saved.get(&d.id) != Some(&d.revision) && !self.in_flight.contains_key(&d.id);
++        let waiting: Vec<(u64, u64)> = docs.iter().filter(|d| needs(d)).map(|d| (d.id, d.revision)).collect();
++        self.pending = !waiting.is_empty();
++        let Some(interval) = self.interval else { return due };
++        let forced = std::mem::take(&mut self.due_now);
++        match self.next {
++            None if !forced => {
++                self.next = Some(now + interval);
++                return due;
++            }
++            Some(next) if !forced && now < next => return due,
++            _ => {}
++        }
++        self.next = Some(now + interval);
++        for (id, revision) in waiting {
++            self.in_flight.insert(id, revision);
++            due.save.push(id);
++        }
++        self.pending = false;
++        due
++    }
++
++    pub(crate) fn finished(&mut self, id: u64, revision: u64, result: Result<(), String>) -> Option<String> {
++        if self.in_flight.get(&id) != Some(&revision) {
++            return None;
++        }
++        self.in_flight.remove(&id);
++        match result {
++            Ok(()) => {
++                self.saved.insert(id, revision);
++                None
++            }
++            Err(error) => {
++                self.pending = true;
++                Some(craft::platform::autosave::AUTOSAVE_FAILED.replace("{error}", &error))
++            }
++        }
++    }
++
++    pub(crate) fn forget(&mut self, id: u64) {
++        self.saved.remove(&id);
++        self.in_flight.remove(&id);
++    }
++
++    pub(crate) fn deadline(&self) -> Option<web_time::Instant> {
++        self.next.filter(|_| self.pending)
++    }
++}
++
++/// Where the web build keeps its recovery copies. A write is only queued by [`write`]; its
++/// outcome arrives through [`written`].
++///
++/// [`write`]: WebRecovery::write
++/// [`written`]: WebRecovery::written
++#[cfg(target_arch = "wasm32")]
++pub trait WebRecovery {
++    /// Queue a copy of document `id` at `meta.revision`.
++    fn write(&self, id: u64, meta: &RecoveryMeta, bytes: &[u8]) -> Result<(), String>;
++    /// The writes that ended since the last call: document, revision, outcome.
++    fn written(&self) -> Vec<(u64, u64, Result<(), String>)>;
++    /// Drop the copy of document `id`.
++    fn discard(&self, id: u64);
++    /// The bytes of a copy an earlier session left.
++    fn read(&self, key: &str) -> Option<Vec<u8>>;
++    /// Document `id` was recovered from `key`: its copies go there from now on.
++    fn adopt(&self, id: u64, key: &str);
++    /// Remove a copy an earlier session left.
++    fn remove(&self, key: &str);
++}
++
+ /// The folder an earlier PdfCraft kept its recovery entries in (the portable data folder's
+ /// `Recovery`, else `~/Library/Application Support/PdfCraft/Recovery` on macOS,
+ /// `%LOCALAPPDATA%\PdfCraft\Recovery` on Windows, `$XDG_DATA_HOME/pdfcraft/recovery` elsewhere).
+@@ -84,6 +206,64 @@ pub fn default_dictionary_dir() -> Option<PathBuf> {
+ }
+ 
+ impl PdfCraftApp {
++    /// Turn on autosave in the browser. `left` are the copies closed or crashed tabs left, which
++    /// the usual dialog offers.
++    #[cfg(target_arch = "wasm32")]
++    pub fn enable_web_recovery(&mut self, store: std::rc::Rc<dyn WebRecovery>, left: Vec<RecoveryEntry>) {
++        self.web_recovery = Some(store);
++        self.recovered = left;
++        self.autosave = AutosaveTimer::new(Some(std::time::Duration::from_secs_f64(WEB_AUTOSAVE_SECS)));
++    }
++
++    /// The web build's [`autosave_pass`](Self::autosave_pass): writes end later, in `written`.
++    #[cfg(target_arch = "wasm32")]
++    fn web_autosave_pass(&mut self, now: web_time::Instant) {
++        let Some(store) = self.web_recovery.clone() else { return };
++        for (id, revision, result) in store.written() {
++            if let Some(message) = self.autosave.finished(id, revision, result) {
++                self.warn_web_recovery(&message);
++            }
++        }
++        let docs: Vec<craft::platform::autosave::AutosaveDoc> =
++            self.session.autosave_docs().map(|(id, revision, dirty)| craft::platform::autosave::AutosaveDoc { id: id.0, revision, dirty }).collect();
++        let due = self.autosave.due(now, docs.iter().cloned());
++        for id in due.discard {
++            store.discard(id);
++        }
++        for id in due.save {
++            let revision = docs.iter().find(|d| d.id == id).map_or(0, |d| d.revision);
++            let result = match self.session.recovery_snapshot(pdfcraft_engine::DocId(id)) {
++                Some(snap) => {
++                    let meta = craft::platform::autosave::RecoveryMeta {
++                        name: snap.name,
++                        original: snap.path.map(PathBuf::from),
++                        extension: "pdf".into(),
++                        revision,
++                        protected: snap.encrypted,
++                    };
++                    store.write(id, &meta, &snap.bytes)
++                }
++                None => Err("the document could not be copied without its password fields".to_string()),
++            };
++            // A queued write is finished by `written`; one that wasn't queued is finished here.
++            if let Err(e) = result
++                && let Some(message) = self.autosave.finished(id, revision, Err(e))
++            {
++                self.warn_web_recovery(&message);
++            }
++        }
++    }
++
++    /// Tell the user, once per page load, that browser storage refused a copy (full quota,
++    /// storage turned off): their unsaved work is then not protected.
++    #[cfg(target_arch = "wasm32")]
++    fn warn_web_recovery(&mut self, e: &str) {
++        log::warn!("{e}");
++        if !std::mem::replace(&mut self.recovery_warned, true) {
++            self.notify_fmt("Couldn't keep a recovery copy in this browser: {e}. Save your work to be safe.", &[("e", e)]);
++        }
++    }
++
+     /// Write snapshots of every document with unsaved changes now (a frame panicked, or a
+     /// snapshot must replace an older one).
+     pub fn autosave_now(&mut self) {
+@@ -127,7 +307,7 @@ impl PdfCraftApp {
+             }
+         }
+         #[cfg(target_arch = "wasm32")]
+-        let _ = now;
++        self.web_autosave_pass(now);
+     }
+ 
+     /// Drop a document's recovery entry (it was saved, discarded or closed).
+@@ -142,6 +322,10 @@ impl PdfCraftApp {
+         {
+             log::warn!("couldn't remove a recovery copy: {e}");
+         }
++        #[cfg(target_arch = "wasm32")]
++        if let Some(store) = &self.web_recovery {
++            store.discard(doc.0);
++        }
+     }
+ 
+     /// Replace a document's recovery snapshot with its current state now. After an edit that takes
+@@ -169,16 +353,27 @@ impl PdfCraftApp {
+         }
+     }
+ 
+-    /// The web keeps no recovery folder: nothing is autosaved.
++    /// The web's [`autosave_tick`](Self::autosave_tick); a hidden tab copies at once, since the
++    /// browser may discard it next.
+     #[cfg(target_arch = "wasm32")]
+-    pub(crate) fn autosave_tick(&mut self, _ctx: &egui::Context, _now: web_time::Instant) {}
++    pub(crate) fn autosave_tick(&mut self, ctx: &egui::Context, now: web_time::Instant) {
++        if self.web_recovery.is_none() {
++            return;
++        }
++        if self.autosave_flush.swap(false, std::sync::atomic::Ordering::Relaxed) {
++            self.autosave.autosave_now();
++        }
++        self.autosave_pass(now);
++        if let Some(deadline) = self.autosave.deadline() {
++            ctx.request_repaint_after(deadline.saturating_duration_since(now));
++        }
++    }
+ 
+     /// Opens the offer for the first entry a previous run left, once nothing else (a password
+     /// prompt of an entry just recovered) is in front, and acts on the answer. Called once per
+     /// frame with the dialogs' other results.
+-    pub(crate) fn recovery_pass(&mut self, _ctx: &egui::Context) {
++    pub(crate) fn recovery_pass(&mut self, ctx: &egui::Context) {
+         if let Some(result) = self.dialogs.take::<RecoveryDialog>() {
+-            #[cfg(not(target_arch = "wasm32"))]
+             match result {
+                 DialogResult::Ok(choice) => {
+                     let keys: Vec<String> = if choice.apply_to_all {
+@@ -187,7 +382,10 @@ impl PdfCraftApp {
+                         self.recovered.first().map(|e| e.key.clone()).into_iter().collect()
+                     };
+                     match choice.answer {
+-                        RecoveryAnswer::Recover => self.recover(&keys),
++                        #[cfg(not(target_arch = "wasm32"))]
++                RecoveryAnswer::Recover => self.recover(&keys),
++                #[cfg(target_arch = "wasm32")]
++                RecoveryAnswer::Recover => self.recover_web(ctx, &keys),
+                         RecoveryAnswer::Discard => self.discard_recovered(&keys),
+                         // An answer this app doesn't know keeps the copy, like Escape.
+                         _ => self.skip_offer(),
+@@ -196,15 +394,19 @@ impl PdfCraftApp {
+                 // Escape keeps the copy for the next launch and stops offering it in this run.
+                 _ => self.skip_offer(),
+             }
+-            #[cfg(target_arch = "wasm32")]
+-            let _ = result;
+         }
+-        #[cfg(not(target_arch = "wasm32"))]
+         if self.password_prompt.is_none()
+             && !self.dialogs.is_open::<RecoveryDialog>()
+             && let Some(entry) = self.recovered.first()
+         {
++            #[cfg(not(target_arch = "wasm32"))]
+             let age = SystemTime::now().duration_since(entry.saved).unwrap_or_default();
++            // `std`'s clock panics on wasm32-unknown-unknown.
++            #[cfg(target_arch = "wasm32")]
++            let age = web_time::SystemTime::now()
++                .duration_since(web_time::UNIX_EPOCH)
++                .unwrap_or_default()
++                .saturating_sub(entry.saved.duration_since(std::time::UNIX_EPOCH).unwrap_or_default());
+             let mut document = RecoveredDocument::new(entry.key.clone(), entry.meta.name.clone(), age);
+             if entry.meta.protected {
+                 document = document.protected();
+@@ -215,7 +417,6 @@ impl PdfCraftApp {
+     }
+ 
+     /// Stops offering the first entry in this run; its copy stays for the next launch.
+-    #[cfg(not(target_arch = "wasm32"))]
+     fn skip_offer(&mut self) {
+         if !self.recovered.is_empty() {
+             self.recovered.remove(0);
+@@ -247,6 +448,46 @@ impl PdfCraftApp {
+         let _ = keys;
+     }
+ 
++    /// The web's [`recover`](Self::recover): there is no open queue, so each copy opens at once.
++    #[cfg(target_arch = "wasm32")]
++    fn recover_web(&mut self, ctx: &egui::Context, keys: &[String]) {
++        for key in keys {
++            let Some(at) = self.recovered.iter().position(|e| &e.key == key) else { continue };
++            let entry = self.recovered.remove(at);
++            let Some(bytes) = self.web_recovery.as_ref().and_then(|s| s.read(&entry.key)) else {
++                log::warn!("recovery copy {} is gone", entry.key);
++                continue;
++            };
++            let before = self.views.len();
++            self.startup_superseded = true;
++            if let Err(e) = self.open_bytes_with_focus(ctx, &entry.meta.name, None, bytes, true) {
++                self.notify_fmt("Couldn't open {name}: {e}", &[("name", &entry.meta.name), ("e", &e)]);
++            } else if let Some(prompt) = self.password_prompt.as_mut() {
++                // Finished once unlocked; the copies after it stay on offer until then.
++                prompt.recovered = Some(entry);
++                return;
++            } else if self.views.len() > before {
++                self.finish_recovery(&entry);
++            }
++        }
++    }
++
++    /// The web's [`finish_recovery`](Self::finish_recovery): the copy stays under its key.
++    #[cfg(target_arch = "wasm32")]
++    pub(crate) fn finish_recovery(&mut self, entry: &RecoveryEntry) {
++        let Some(id) = self.views.last().map(|v| v.id) else { return };
++        let path = entry.meta.original.as_ref().map(|p| p.to_string_lossy().into_owned());
++        self.session.mark_recovered(id, path.clone());
++        if path.is_some() {
++            self.recovered_paths.insert(id);
++        }
++        let revision = self.session.autosave_docs().find(|d| d.0 == id).map_or(0, |d| d.1);
++        self.autosave.mark_autosaved(id.0, revision);
++        if let Some(store) = &self.web_recovery {
++            store.adopt(id.0, &entry.key);
++        }
++    }
++
+     /// The most recently opened tab came from `entry`: keep its recovery entry and path. The
+     /// store replaces the old copy with this document's autosaves, and a sidecar that was
+     /// missing or damaged is written again now, over the same bytes.
+@@ -290,7 +531,14 @@ impl PdfCraftApp {
+             self.recovered.retain(|e| !keys.contains(&e.key));
+         }
+         #[cfg(target_arch = "wasm32")]
+-        let _ = keys;
++        {
++            if let Some(store) = &self.web_recovery {
++                for key in keys {
++                    store.remove(key);
++                }
++            }
++            self.recovered.retain(|e| !keys.contains(&e.key));
++        }
+     }
+ 
+     /// Clean shutdown: documents were saved or discarded, so nothing needs recovering.

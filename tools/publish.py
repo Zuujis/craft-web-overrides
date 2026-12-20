@@ -9,15 +9,17 @@ An app whose patches are all dropped (`status: upstream`) or that left overrides
 the mirror goes back to storytold's own zip. So does an app whose prepare or build failed: the newest release
 as storytold shipped it beats an old patched build.
 A manifest entry still pointing at a GitHub release is copied to a release here (checked against its sha256).
-Needs GITEA_TOKEN (write access to this repository), GITHUB_SERVER_URL and GITHUB_REPOSITORY.
+Runs on GitHub (GITHUB_TOKEN with contents: write, GITHUB_REPOSITORY) or on Gitea (GITEA_TOKEN, GITHUB_SERVER_URL).
+GitHub is used when GITHUB_SERVER_URL is https://github.com.
 """
 import datetime, glob, hashlib, json, os, re, sys, tempfile, urllib.error, urllib.parse, urllib.request, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO = os.environ.get("GITHUB_REPOSITORY", "zuujis-craft/craft-web-overrides")
-# The address the mirror and readers use. The job talks to Gitea at GITHUB_SERVER_URL.
-PUBLIC = "https://gitea.zuujis.com"
+REPO = os.environ.get("GITHUB_REPOSITORY", "Zuujis/craft-web-overrides")
+ON_GITHUB = os.environ.get("GITHUB_SERVER_URL", "").rstrip("/") == "https://github.com"
+# The address the mirror and readers use. On Gitea the job talks to GITHUB_SERVER_URL.
+PUBLIC = "https://github.com" if ON_GITHUB else "https://gitea.zuujis.com"
 # Releases made before the move; copied here the next time they are published.
 OLD = "https://github.com/zuujis-craft/craft-web-overrides/releases/"
 # Same as prepare.py's; the version and id end up in a release name and a directory name on the mirror.
@@ -34,9 +36,18 @@ def sha256(path):
 
 
 def gitea(method, path, body=None, content_type="application/json"):
-    """One API call on this repository; None for a 404."""
-    req = urllib.request.Request(f"{os.environ['GITHUB_SERVER_URL'].rstrip('/')}/api/v1/repos/{REPO}{path}", data=body, method=method)
-    req.add_header("Authorization", f"token {os.environ['GITEA_TOKEN']}")
+    """One API call on this repository (GitHub's or Gitea's); None for a 404."""
+    if ON_GITHUB:
+        base = "https://uploads.github.com" if path.startswith("/UPLOAD") else "https://api.github.com"
+        url = f"{base}/repos/{REPO}{path.removeprefix('/UPLOAD')}"
+    else:
+        url = f"{os.environ['GITHUB_SERVER_URL'].rstrip('/')}/api/v1/repos/{REPO}{path}"
+    req = urllib.request.Request(url, data=body, method=method)
+    if ON_GITHUB:
+        req.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+        req.add_header("Accept", "application/vnd.github+json")
+    else:
+        req.add_header("Authorization", f"token {os.environ['GITEA_TOKEN']}")
     if body is not None:
         req.add_header("Content-Type", content_type)
     try:
@@ -53,13 +64,20 @@ def release(tag, zip_path, title, body):
     """Puts the zip in the release `tag`, which stays a draft until it is there; (download URL, release page URL)."""
     name = os.path.basename(zip_path)
     found = gitea("GET", f"/releases/tags/{urllib.parse.quote(tag)}") or \
-        next((x for x in gitea("GET", "/releases?draft=true&limit=50") if x["tag_name"] == tag), None)
+        next((x for x in gitea("GET", "/releases?per_page=50" if ON_GITHUB else "/releases?draft=true&limit=50") if x["tag_name"] == tag), None)
     if not found:
         found = gitea("POST", "/releases", json.dumps({"tag_name": tag, "target_commitish": os.environ.get("GITHUB_SHA", "main"),
                                                         "name": title, "body": body, "draft": True}).encode())
     for old in gitea("GET", f"/releases/{found['id']}/assets"):
         if old["name"] == name:
-            gitea("DELETE", f"/releases/{found['id']}/assets/{old['id']}")
+            gitea("DELETE", f"/releases/assets/{old['id']}" if ON_GITHUB else f"/releases/{found['id']}/assets/{old['id']}")
+    if ON_GITHUB:
+        with open(zip_path, "rb") as f:
+            asset = gitea("POST", f"/UPLOAD/releases/{found['id']}/assets?name={urllib.parse.quote(name)}", f.read(), "application/zip")
+        if asset["size"] != os.path.getsize(zip_path):
+            sys.exit(f"{tag}: uploaded {asset['size']} bytes of {os.path.getsize(zip_path)}")
+        gitea("PATCH", f"/releases/{found['id']}", json.dumps({"draft": False}).encode())
+        return f"{PUBLIC}/{REPO}/releases/download/{tag}/{name}", f"{PUBLIC}/{REPO}/releases/tag/{tag}"
     edge = uuid.uuid4().hex
     head = f'--{edge}\r\nContent-Disposition: form-data; name="attachment"; filename="{name}"\r\nContent-Type: application/zip\r\n\r\n'
     with open(zip_path, "rb") as f:
@@ -100,7 +118,8 @@ def copy_old(app, entry):
 def notes(r):
     lines = [f"{r['app']} {r['version']} (storytold {r['tag']}) with these patches:", ""]
     for p in r["applied"]:
-        lines.append(f"- {p['patch']}: {p['why']} ({', '.join(c[:10] for c in p['commits'])})")
+        ids = [c[:10] for c in p["commits"]] if "commits" in p else [p["sha256"][:10]]
+        lines.append(f"- {p['patch']}: {p['why']} ({', '.join(ids)})")
     for u in r.get("libs", []):
         lines.append(f"- library {u['branch']} at {u['commit'][:10]} ({', '.join(u['packages'])}): {u['why']}")
     for d in r["dropped"]:
@@ -136,6 +155,8 @@ def main():
     manifest = json.load(open(path)) if os.path.exists(path) else {}
     # Only these apps, when the run is split between jobs: the others keep what they have.
     mine = sys.argv[2:] or sorted(overrides)
+    tried_path = os.path.join(ROOT, "tried.json")
+    tried = json.load(open(tried_path)) if os.path.exists(tried_path) else {}
     status = []
     for app in mine:
         src = app_dir(results_dir, app)
@@ -145,6 +166,8 @@ def main():
             status.append((app, "failed: no result (see the run log); serving storytold's release"))
             continue
         r = json.load(open(files[0]))
+        if re.fullmatch(r"v?[0-9][0-9A-Za-z.+-]*", str(r.get("tag"))):
+            tried[app] = r["tag"]
         # The build job that uploaded result.json also ran the app's own build scripts, so check
         # what it says before it names a release or a directory.
         if r.get("app") != app or not VERSION.fullmatch(str(r.get("version"))) or ".." in str(r.get("version")) \
@@ -182,6 +205,8 @@ def main():
             copy_old(app, entry)
     json.dump(manifest, open(path, "w"), indent=2, sort_keys=True)
     open(path, "a").write("\n")
+    json.dump(tried, open(tried_path, "w"), indent=2, sort_keys=True)
+    open(tried_path, "a").write("\n")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     status = sorted(status + [row for row in old_status() if row[0] in overrides and row[0] not in mine])
     with open(os.path.join(ROOT, "STATUS.md"), "w") as f:
