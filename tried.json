@@ -1,3 +1,12 @@
 {
-  "filmcraft": "v0.21.1"
+  "cadcraft": "v0.22.1",
+  "deckcraft": "v0.20.0",
+  "designcraft": "v0.23.0",
+  "effectcraft": "v0.27.0",
+  "filmcraft": "v0.21.1",
+  "gridcraft": "v0.20.0",
+  "pdfcraft": "v0.23.2",
+  "photocraft": "v0.24.6",
+  "soundcraft": "v0.21.0",
+  "wordcraft": "v0.21.0"
 }
