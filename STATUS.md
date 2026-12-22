@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 16:22 UTC.
+Last run 2026-12-22 16:23 UTC.
 
 | App | Result |
 | --- | --- |
@@ -8,7 +8,7 @@ Last run 2026-12-22 16:22 UTC.
 | deckcraft | built deckcraft-0.20.0-zada9f5c4 |
 | designcraft | failed: build gave 0 zips; still serving 0.23.0-z01335f14 |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
-| filmcraft | unchanged: 0.21.1-zace19cb9 |
+| filmcraft | built filmcraft-0.21.1-zace19cb9 |
 | gridcraft | built gridcraft-0.20.0-ze6153f65 |
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
 | photocraft | failed: build gave 0 zips; still serving 0.24.6-z9d61817c |
