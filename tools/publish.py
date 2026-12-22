@@ -74,7 +74,11 @@ def release(tag, zip_path, title, body):
     if not found:
         found = gitea("POST", "/releases", json.dumps({"tag_name": tag, "target_commitish": os.environ.get("GITHUB_SHA", "main"),
                                                         "name": title, "body": body, "draft": True}).encode())
-    for old in gitea("GET", f"/releases/{found['id']}/assets"):
+    assets = gitea("GET", f"/releases/{found['id']}/assets")
+    if ON_GITHUB and not found.get("draft") and any(a["name"] == name and a.get("digest") == f"sha256:{sha256(zip_path)}" for a in assets):
+        # tools/publish.sh runs this again when another app's publish came first; the zip is there already.
+        return f"{PUBLIC}/{REPO}/releases/download/{tag}/{name}", f"{PUBLIC}/{REPO}/releases/tag/{tag}"
+    for old in assets:
         if old["name"] == name:
             gitea("DELETE", f"/releases/assets/{old['id']}" if ON_GITHUB else f"/releases/{found['id']}/assets/{old['id']}")
     if ON_GITHUB:

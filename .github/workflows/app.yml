@@ -1,0 +1,165 @@
+# Builds and tests one app, then publishes it. build.yml calls this once for each app, so an app goes live as soon as it
+# has passed, whatever the others are doing.
+#
+# A patched app is published only when the tests of the crates its patch touches pass (tools/test_patch.py).
+#
+# The build and test jobs run other people's build scripts, so they have read-only permissions and no token in their checkout.
+# Only the publish job can write, and it runs this repository's own code from main.
+name: One app
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+      FORCE: ${{ inputs.force }}
+      BUILD_MINUTES: "90"
+      OPTIMIZE_MINUTES: "45"
+      # Built with wasm-opt run after the build, as storytold's release does (its actions/defer-wasm-opt,
+      # from this craft-common-actions commit).
+      DEFER_WASM_OPT_APPS: vectorcraft
+      DEFER_WASM_OPT_COMMIT: ab33d09eb84e3925c847087eb9a1cfb592f94da3
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Install trunk
+        run: |
+          set -euo pipefail
+          # The version and checksum storytold's install-trunk action uses.
+          sum=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$sum  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
+          tar -xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      - name: Prepare
+        id: prepare
+        run: |
+          set -euo pipefail
+          force=()
+          [ "$FORCE" = true ] && force=(--force)
+          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
+
+      - name: Build
+        if: steps.prepare.outputs.build == 'true'
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out"
+
+      - name: Keep the result
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keep"
+          cp "$RUNNER_TEMP/out/result.json" "$RUNNER_TEMP/out/$APP"-web-*.zip "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          ls -l "$RUNNER_TEMP/keep"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-${{ inputs.app }}
+          path: ${{ runner.temp }}/keep
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # Tests the crates each patch touches, beside the build. Nothing is published unless they pass.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+      FORCE: ${{ inputs.force }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Prepare
+        id: prepare
+        run: |
+          set -euo pipefail
+          force=()
+          [ "$FORCE" = true ] && force=(--force)
+          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
+
+      - name: Install the app's Linux packages
+        if: steps.prepare.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          read -ra packages < <(python3 -I tools/test_patch.py packages "$RUNNER_TEMP/src")
+          [ "${#packages[@]}" != 0 ] || exit 0
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends "${packages[@]}"
+
+      - name: Test
+        if: steps.prepare.outputs.build == 'true'
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-${{ inputs.app }}
+          path: ${{ runner.temp }}/out/tests.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # A failed build or test is written down here too, so this always runs.
+  publish:
+    needs: [build, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APP: ${{ inputs.app }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      # By pattern, so an app without a result doesn't stop the job here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/results
+          pattern: result-${{ inputs.app }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/tests
+          pattern: tests-${{ inputs.app }}
+      - name: Publish
+        run: TESTS_DIR="$RUNNER_TEMP/tests" tools/publish.sh "$RUNNER_TEMP/results" "$APP"

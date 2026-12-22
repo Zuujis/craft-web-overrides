@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Tests of tools/publish.sh and tools/publish.py, without the network: python3 tools/publish_test.py"""
+import json, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+os.environ["GITHUB_SERVER_URL"] = "https://github.com"
+import publish  # noqa: E402
+
+APPS = [f"app{n}" for n in range(6)]
+ENTRY = {"dir": "1.0.0-z00000000", "version": "1.0.0", "id": "00000000", "url": "https://example.com/a.zip",
+         "release": "https://example.com/a", "patches": []}
+
+
+def git(folder, *args):
+    return subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def write(folder, name, value):
+    with open(os.path.join(folder, name), "w") as f:
+        json.dump(value, f)
+
+
+class Together(unittest.TestCase):
+    def test_apps_that_publish_at_once_all_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "first")
+            os.makedirs(os.path.join(first, "tools"))
+            for name in ("publish.py", "publish.sh"):
+                shutil.copy(os.path.join(HERE, name), os.path.join(first, "tools"))
+            write(first, "overrides.json", {"apps": {app: {"patches": []} for app in APPS}})
+            write(first, "manifest.json", {app: ENTRY for app in APPS})
+            git(first, "init", "-q", "-b", "main")
+            git(first, "add", "-A")
+            git(first, "commit", "-q", "-m", "start")
+            git(tmp, "clone", "-q", "--bare", first, "hub.git")
+            # Even apps no longer need a fix, so they leave the manifest. Odd apps have no result, so they failed.
+            running = []
+            for n, app in enumerate(APPS):
+                results = os.path.join(tmp, "results", app)
+                os.makedirs(results)
+                if n % 2 == 0:
+                    write(results, "result.json", {"app": app, "tag": "v1.1.0", "version": "1.1.0", "id": "11111111",
+                                                   "status": "upstream", "dropped": [], "applied": [], "build": False})
+                git(tmp, "clone", "-q", "hub.git", app)
+            for app in APPS:
+                running.append(subprocess.Popen([os.path.join(tmp, app, "tools", "publish.sh"), os.path.join(tmp, "results", app), app],
+                                                env={**os.environ, "GITHUB_ACTIONS": "true", "PUBLISH_WAIT": "2"},
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+            for process in running:
+                output = process.communicate(timeout=120)[0]
+                self.assertEqual(process.returncode, 0, output)
+            show = lambda name: git(os.path.join(tmp, "hub.git"), "show", f"main:{name}")
+            self.assertEqual(sorted(json.loads(show("manifest.json"))), APPS[1::2])
+            self.assertEqual(sorted(json.loads(show("failing.json"))), APPS[1::2])
+            self.assertEqual(sorted(json.loads(show("tried.json"))), APPS[0::2])
+            for app in APPS:
+                self.assertIn(f"| {app} |", show("STATUS.md"))
+            self.assertEqual(len(git(os.path.join(tmp, "hub.git"), "log", "--format=%h", "main").split()), len(APPS) + 1)
+
+    def test_it_refuses_to_reset_a_checkout_outside_a_workflow(self):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        r = subprocess.run([os.path.join(HERE, "publish.sh"), "/nonexistent", "app0"], env=env, capture_output=True)
+        self.assertEqual(r.returncode, 1)
+
+
+class Release(unittest.TestCase):
+    def calls(self, digest, draft=False):
+        """The kinds of API call that publishing a zip makes when the release has one with this digest."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.zip")
+            with open(path, "wb") as f:
+                f.write(b"zip")
+            seen = []
+
+            def api(method, where, body=None, content_type=""):
+                seen.append(method)
+                if where.endswith("/assets"):
+                    return [{"id": 2, "name": "a.zip", "digest": digest or f"sha256:{publish.sha256(path)}"}]
+                return {"id": 1, "size": 3, "draft": draft}
+
+            with mock.patch.object(publish, "gitea", api):
+                publish.release("a-1", path, "a", "")
+            return seen
+
+    def test_the_same_zip_is_not_sent_twice(self):
+        self.assertEqual(self.calls(None), ["GET", "GET"])
+
+    def test_another_zip_replaces_it(self):
+        self.assertEqual(self.calls("sha256:0"), ["GET", "GET", "DELETE", "POST", "PATCH"])
+
+    def test_a_draft_is_finished(self):
+        self.assertIn("PATCH", self.calls(None, draft=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

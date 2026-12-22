@@ -26,6 +26,8 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Once a day (04:41 UTC) it looks for new
    storytold releases (a small job) and builds only an app whose newest release has not been tried yet; a run by hand
    can name apps or force a rebuild.
+   Each app goes through [`app.yml`](.github/workflows/app.yml) on its own (build, test, publish), so it is live as soon
+   as it has passed and never waits for another app.
    For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
    adds the fixes to it:
    - a fix that the release already has (its PR was merged, its patch file is already in it, or its rules file's
@@ -41,7 +43,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    Beside the build, [`tools/test_patch.py`](tools/test_patch.py) runs the tests of the library crates the patches
    touch. A test that also fails on storytold's release without the patch is ignored.
 4. When both passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
-   URL and SHA-256 in `manifest.json`, and writes [`STATUS.md`](STATUS.md).
+   URL and SHA-256 in `manifest.json` ([`tools/publish.sh`](tools/publish.sh) commits it), and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
 6. When a fix doesn't fit a new release, or the build or its tests fail, the app's `manifest.json` entry stays as it is:
