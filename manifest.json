@@ -24,23 +24,23 @@
     "version": "0.22.1"
   },
   "deckcraft": {
-    "dir": "0.20.0-zada9f5c4",
-    "id": "ada9f5c4",
+    "dir": "0.20.0-z98482947",
+    "id": "98482947",
     "patches": [
       {
         "patch": "rules/deckcraft.toml",
-        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+        "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash. A presentation saved as a download now counts as saved"
       },
       {
         "patch": "Zuujis/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.20.0-zada9f5c4",
-    "sha256": "66e35bd43af4718ba662735dcd3c64557e0c73c17f519ca417484c97a9ce3573",
-    "source": "ff0a992109e2523b1ad6c2dbdc76f90e74fdafce",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.20.0-z98482947",
+    "sha256": "d62828a8104b8ea92f11bfb32114d4b86ea9b4314c8581c9c3123f589fa53c95",
+    "source": "79095ca972cd5f151b2f4bfed876ed7f0c49f4b7",
     "upstream_tag": "v0.20.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/deckcraft-0.20.0-zada9f5c4/deckcraft-web-0.20.0.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/deckcraft-0.20.0-z98482947/deckcraft-web-0.20.0.zip",
     "version": "0.20.0"
   },
   "designcraft": {
