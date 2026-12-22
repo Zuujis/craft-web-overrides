@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 19:25 UTC.
+Last run 2026-12-22 19:34 UTC.
 
 | App | Result |
 | --- | --- |
@@ -13,7 +13,7 @@ Last run 2026-12-22 19:25 UTC.
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
 | photocraft | built photocraft-0.24.6-z77ed04dc |
 | soundcraft | built soundcraft-0.21.0-ze86a3d69 |
-| vectorcraft | failed: tests failed: commands_that_do_not_wait_for_a_tool_edit_change_no_document; serving storytold's release |
+| vectorcraft | failed: our fixes don't work: survives_refresh, survives_crash, second_tab, keeps_older_copies; serving storytold's release |
 | wordcraft | built wordcraft-0.21.0-zc262411d |
 
 ## Served
