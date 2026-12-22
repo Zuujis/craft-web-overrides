@@ -85,6 +85,8 @@ jobs:
           name: result-${{ inputs.app }}
           path: ${{ runner.temp }}/keep
           if-no-files-found: ignore
+          # So a job that is run again can hand over its new result.
+          overwrite: true
           retention-days: 3
 
   # Tests the crates each patch touches, beside the build. Nothing is published unless they pass.
@@ -135,6 +137,8 @@ jobs:
           name: tests-${{ inputs.app }}
           path: ${{ runner.temp }}/out/tests.json
           if-no-files-found: ignore
+          # So a job that is run again can hand over its new result.
+          overwrite: true
           retention-days: 3
 
   # A failed build or test is written down here too, so this always runs.

@@ -66,6 +66,42 @@ class Together(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
 
 
+    def publish_with(self, failures):
+        """Runs publish.sh with a publish.py that fails this many times first; (exit code, commits on main)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "first")
+            os.makedirs(os.path.join(first, "tools"))
+            shutil.copy(os.path.join(HERE, "publish.sh"), os.path.join(first, "tools"))
+            count = os.path.join(tmp, "count")
+            with open(os.path.join(first, "tools", "publish.py"), "w") as f:
+                f.write(f"import sys\nopen({count!r}, 'a').write('x')\n"
+                        f"if len(open({count!r}).read()) <= {failures}:\n    sys.exit('no')\n"
+                        "for name in ('manifest.json', 'STATUS.md', 'tried.json', 'failing.json'):\n    open(name, 'w').write('new')\n")
+            git(first, "init", "-q", "-b", "main")
+            git(first, "add", "-A")
+            git(first, "commit", "-q", "-m", "start")
+            git(tmp, "clone", "-q", "--bare", first, "hub.git")
+            git(tmp, "clone", "-q", "hub.git", "app")
+            r = subprocess.run([os.path.join(tmp, "app", "tools", "publish.sh"), tmp, "app"], capture_output=True, timeout=60,
+                               env={**os.environ, "GITHUB_ACTIONS": "true", "PUBLISH_WAIT": "1"})
+            return r.returncode, len(git(os.path.join(tmp, "hub.git"), "log", "--format=%h", "main").split())
+
+    def test_a_short_api_failure_is_tried_again(self):
+        self.assertEqual(self.publish_with(2), (0, 2))
+
+    def test_a_lasting_failure_fails_the_job(self):
+        self.assertEqual(self.publish_with(9), (1, 1))
+
+
+class TryAgain(unittest.TestCase):
+    def test_a_failed_app_is_tried_for_a_few_days(self):
+        day = lambda ago: (publish.today() - publish.datetime.timedelta(days=ago)).isoformat()
+        self.assertTrue(publish.try_again("a", {"a": day(1)}))
+        self.assertTrue(publish.try_again("a", {"a": day(publish.TRY_DAYS - 1)}))
+        self.assertFalse(publish.try_again("a", {"a": day(publish.TRY_DAYS)}))
+        self.assertFalse(publish.try_again("a", {}))
+
+
 class Release(unittest.TestCase):
     def calls(self, digest, draft=False):
         """The kinds of API call that publishing a zip makes when the release has one with this digest."""

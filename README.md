@@ -47,7 +47,8 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
 6. When a fix doesn't fit a new release, or the build or its tests fail, the app's `manifest.json` entry stays as it is:
-   the last version that passed stays live, and storytold's next release is tried by itself. After a week, and then once
+   the last version that passed stays live. The app is tried again on the next two days, in case it was only a stopped
+   runner or a network error, and storytold's next release is tried by itself. After a week, and then once
    a week, [`tools/overdue.py`](tools/overdue.py) fails the daily run, which is when GitHub sends an email. After 30
    days the app is tried once more, and if it still fails it goes back to storytold's own release, because an old build
    misses storytold's own fixes. An app that never had a good version is served as storytold's own release.

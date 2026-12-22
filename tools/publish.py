@@ -31,6 +31,8 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 ID = re.compile(r"[0-9a-f]{8}")
 # How long an app that fails goes on being served in its last good version.
 KEEP_DAYS = 30
+# How many days in a row a failed app is tried: a stopped runner or a network error looks like a failure too.
+TRY_DAYS = 3
 
 
 def sha256(path):
@@ -191,6 +193,12 @@ def too_old(app, manifest, failing):
     """Whether the app has been failing for so long that its last good version should no longer be served."""
     since = failing.get(app)
     return app in manifest and since is not None and (today() - datetime.date.fromisoformat(since)).days >= KEEP_DAYS
+
+
+def try_again(app, failing):
+    """Whether the app failed so recently that the same release should be tried again."""
+    since = failing.get(app)
+    return since is not None and (today() - datetime.date.fromisoformat(since)).days < TRY_DAYS
 
 
 def failed(app, reason, manifest):
