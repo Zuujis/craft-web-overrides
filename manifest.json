@@ -153,8 +153,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z77ed04dc",
-    "sha256": "d70cf20e5025404d369639a9414603a745eafd32fef2e42ec464033a71f200ab",
-    "source": "78b8f6e3d8ef39449bc34ab669ab70f2ec15d8bf",
+    "sha256": "50d3569f946e9c0465c7a1ff63e135fd3aa778e80126e324fa9c18b09a0586dd",
+    "source": "b7e7d36696c7fa926694b3bb9f6dc96cca00b3d0",
     "upstream_tag": "v0.24.6",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.24.6-z77ed04dc/photocraft-web-0.24.6.zip",
     "version": "0.24.6"
