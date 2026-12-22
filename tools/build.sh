@@ -128,6 +128,14 @@ fi
 if [ "$mode" = test ]; then
   # Panics still name their file and line without debug info, and the binaries fit the disk.
   export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_STRIP=symbols
+  # The libraries' tests took 40 minutes for VectorCraft and take 23 with these two. Rust brings a fast linker for x86
+  # only; on ARM it uses the machine's, which is slow.
+  if [ "$5" = libraries ]; then
+    export RUSTC_WORKSPACE_WRAPPER=$tools/rustc_threads.sh
+    if command -v mold >/dev/null; then
+      export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
+    fi
+  fi
   python3 -I "$tools/test_patch.py" run "$src" "$out" "$5"
   exit
 fi

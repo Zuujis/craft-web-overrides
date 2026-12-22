@@ -190,12 +190,12 @@ jobs:
           python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" \
             --original "$RUNNER_TEMP/original" "${force[@]}" >>"$GITHUB_OUTPUT"
 
-      - name: Install the app's Linux packages
+      - name: Install the app's Linux packages and a fast linker
         if: steps.prepare.outputs.build == 'true'
         run: |
           set -euo pipefail
           read -ra packages < <(python3 -I tools/test_patch.py packages "$RUNNER_TEMP/src")
-          [ "${#packages[@]}" != 0 ] || exit 0
+          packages+=(mold)
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends "${packages[@]}"
 

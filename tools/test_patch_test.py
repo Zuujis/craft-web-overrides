@@ -101,6 +101,16 @@ class TestPatch(unittest.TestCase):
             result, _ = self.run_with(lambda packages, patched, _: (False, NO_BUILD) if part in packages else (True, ""))
             self.assertEqual(result["passed"], passed, part)
 
+    def test_a_build_that_fails_with_the_faster_compiler_is_tried_the_ordinary_way(self):
+        def answer(packages, patched, options):
+            broken = "RUSTC_WORKSPACE_WRAPPER" in os.environ
+            return not broken, "error: rustc interrupted\n" if broken else ""
+
+        with mock.patch.dict(os.environ, {"RUSTC_WORKSPACE_WRAPPER": "rustc_threads.sh"}):
+            result, calls = self.run_with(answer)
+        self.assertTrue(result["passed"])
+        self.assertEqual(calls[:2], [(["a-engine"], True)] * 2)
+
     def test_an_app_that_our_fix_stops_from_building_fails(self):
         result, _ = self.run_with(lambda packages, patched, _: (False, NO_BUILD) if "a-web" in packages and patched else (True, ""))
         self.assertFalse(result["passed"])
