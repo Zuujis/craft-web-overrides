@@ -109,8 +109,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/gridcraft-0.20.0-ze6153f65",
-    "sha256": "c5773c291eaa6cb47a58b9abb1a542b8a8ae54d9d867601c63c455d6de774a79",
-    "source": "ca03131363fc70a5f1081d63dd45f74552624978",
+    "sha256": "2debe09a2d67ecf2f6db315ecba282ec6f67ad41c7109d3ca5594f3d10461d41",
+    "source": "82d2dac577d6bc5ef33c8a7da456c351f2e612ee",
     "upstream_tag": "v0.20.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/gridcraft-0.20.0-ze6153f65/gridcraft-web-0.20.0.zip",
     "version": "0.20.0"
