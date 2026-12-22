@@ -595,7 +595,9 @@ class WebKit:
             raise Failed(str(answer["error"])[:400])
         return answer.get("value")
 
-    def page(self, app, script, marker=""):
+    def page(self, app, script, marker="", moving=False):
+        """Takes what Tab.page takes. Nothing is moved: the app tested here keeps drawing by itself."""
+        del moving
         return self.tell(run=f"const w = window[{json.dumps(app)}], m = {json.dumps(marker)}, "
                              f"x = (command, params) => w.execute(command, params);\n{script}")
 

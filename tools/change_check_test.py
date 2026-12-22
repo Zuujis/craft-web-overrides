@@ -3,7 +3,7 @@
 
     python3 tools/change_check_test.py
 """
-import json, os, sys, tempfile, threading, unittest
+import inspect, json, os, sys, tempfile, threading, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import change_check  # noqa: E402
@@ -17,6 +17,11 @@ class Overrides(unittest.TestCase):
         for app in apps:
             self.assertIn(app, change_check.APPS)
             self.assertTrue(change_check.fixes_of(app))
+
+
+class Browsers(unittest.TestCase):
+    def test_both_browsers_take_the_same_calls(self):
+        self.assertEqual(inspect.signature(change_check.Tab.page), inspect.signature(change_check.WebKit.page))
 
 
 class RunChecks(unittest.TestCase):

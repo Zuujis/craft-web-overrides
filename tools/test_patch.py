@@ -114,9 +114,6 @@ def test_group(src, tag, packages, may_not_build, options=()):
     if not packages:
         return result
     result["passed"], output = cargo_test(src, packages, options=options)
-    if not result["passed"] and not failed_tests(output) and os.environ.pop("RUSTC_WORKSPACE_WRAPPER", None):
-        print("\nThe tests did not run. Trying again without rustc_threads.sh.", flush=True)
-        result["passed"], output = cargo_test(src, packages, options=options)
     if result["passed"]:
         return result
     failed = failed_tests(output)
