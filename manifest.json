@@ -129,8 +129,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a",
-    "sha256": "792d87bf2f09bf6745be907d5663fffad315662ae8efb67f3c895f3e8a718c25",
-    "source": "a9166c66e281b844a3d6363a9b66d23d15b73558",
+    "sha256": "805b33ab003d82c4c22772a5979a141b1770dfcb8aa92cb61e8c4e18826c15b6",
+    "source": "cc14430af8a4b44ecfa0a266323f7b7a88f8363e",
     "upstream_tag": "v0.23.2",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/pdfcraft-0.23.2-z75b8a23a/pdfcraft-web-0.23.2.zip",
     "version": "0.23.2"
