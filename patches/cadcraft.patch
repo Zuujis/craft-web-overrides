@@ -112,10 +112,10 @@ index 93247b3f3591bc68809efbd1a74fb36cb125f194..a7b605c8849ba64559233c882cfadff3
  wasm-bindgen-futures = "0.4"
 diff --git a/apps/cadcraft-web/src/autosave.rs b/apps/cadcraft-web/src/autosave.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3cc91eb0ec32755a454beb4ddeb6b76746632cd2
+index 0000000000000000000000000000000000000000..38766c0a9adbb09bdc7f2a2a9dbf32fb7ffefd51
 --- /dev/null
 +++ b/apps/cadcraft-web/src/autosave.rs
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,138 @@
 +//! Crash recovery in the browser: drawings with unsaved changes are kept as DXF copies in
 +//! IndexedDB (craft-libs' `craft-web-recovery`: one store per tab session, held by a Web Lock so
 +//! a second tab leaves a running tab's copies alone). The engine's autosaver decides what to
@@ -176,6 +176,8 @@ index 0000000000000000000000000000000000000000..3cc91eb0ec32755a454beb4ddeb6b767
 +    /// Drawing uid by store key, for the writes in flight.
 +    keys: HashMap<String, u64>,
 +    last: f64,
++    /// How many drawings had unsaved changes at the last tick.
++    dirty: usize,
 +    unsaved: Rc<Cell<bool>>,
 +    hidden: Rc<Cell<bool>>,
 +    _guard: Option<UnloadGuard>,
@@ -190,11 +192,12 @@ index 0000000000000000000000000000000000000000..3cc91eb0ec32755a454beb4ddeb6b767
 +        let _guard = UnloadGuard::new(move || flag.get()).map_err(|e| log::warn!("unload guard: {e}")).ok();
 +        let flag = hidden.clone();
 +        let _hook = HiddenHook::new(move || flag.set(true)).map_err(|e| log::warn!("hidden hook: {e}")).ok();
-+        Self { store, keys: HashMap::new(), last: f64::NEG_INFINITY, unsaved, hidden, _guard, _hook }
++        Self { store, keys: HashMap::new(), last: f64::NEG_INFINITY, dirty: 0, unsaved, hidden, _guard, _hook }
 +    }
 +
 +    /// Every frame (hidden ticks too): handle Drawing Recovery's discards, take in finished
-+    /// writes, and write what changed if the interval is up or the tab was just hidden.
++    /// writes, and write what changed if the interval is up, a drawing was just saved or closed,
++    /// or the tab was just hidden.
 +    pub fn tick(&mut self, app: &mut CadApp, ctx: &egui::Context) {
 +        for key in std::mem::take(&mut app.recovery.discarded) {
 +            self.store.remove(&key);
@@ -208,10 +211,14 @@ index 0000000000000000000000000000000000000000..3cc91eb0ec32755a454beb4ddeb6b767
 +                }
 +            }
 +        }
-+        self.unsaved.set(app.session.docs.iter().any(|d| d.is_dirty()));
++        let dirty = app.session.docs.iter().filter(|d| d.is_dirty()).count();
++        // A drawing was saved or closed: its copy goes now, because an idle page may draw no later
++        // frame, and the saved drawing would come back as unsaved work.
++        let settled = dirty < std::mem::replace(&mut self.dirty, dirty);
++        self.unsaved.set(dirty > 0);
 +        let now = ctx.input(|i| i.time);
 +        let hidden = self.hidden.replace(false);
-+        if !hidden && now - self.last < EVERY {
++        if !hidden && !settled && now - self.last < EVERY {
 +            if self.unsaved.get() {
 +                ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY - (now - self.last)));
 +            }
