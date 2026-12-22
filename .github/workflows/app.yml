@@ -70,6 +70,18 @@ jobs:
           [ "$FORCE" = true ] && force=(--force)
           python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
 
+      # The released wasm-bindgen needs 21 GB for vectorcraft and the runner has 16, so it was shut down
+      # there. As in storytold's release: a build of the same version that needs 8 GB, and swap.
+      - name: Install wasm-bindgen with lower memory use
+        if: steps.prepare.outputs.build == 'true' && inputs.app == 'vectorcraft'
+        uses: storytold/craft-common-actions/actions/install-wasm-bindgen@c426c7b701cecfd98f44f072ad39835d692f2cf6
+        with:
+          lockfile: ${{ runner.temp }}/src/Cargo.lock
+
+      - name: Add swap
+        if: steps.prepare.outputs.build == 'true'
+        uses: storytold/craft-common-actions/actions/add-swap@c426c7b701cecfd98f44f072ad39835d692f2cf6
+
       - name: Build
         if: steps.prepare.outputs.build == 'true'
         run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out"
