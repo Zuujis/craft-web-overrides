@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 21:11 UTC.
+Last run 2026-12-22 21:42 UTC.
 
 | App | Result |
 | --- | --- |
@@ -8,7 +8,7 @@ Last run 2026-12-22 21:11 UTC.
 | deckcraft | built deckcraft-0.20.0-z98482947 |
 | designcraft | built designcraft-0.23.0-zd2ccb75f |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
-| filmcraft | failed: the checks of our fixes did not finish (see the run log); still serving 0.21.1-zace19cb9 |
+| filmcraft | failed: our fixes don't work: safari_survives_refresh; still serving 0.21.1-zace19cb9 |
 | gridcraft | built gridcraft-0.20.0-ze6153f65 |
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
 | photocraft | built photocraft-0.24.6-z77ed04dc |
