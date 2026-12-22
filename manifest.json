@@ -44,23 +44,23 @@
     "version": "0.20.0"
   },
   "designcraft": {
-    "dir": "0.23.0-z01335f14",
-    "id": "01335f14",
+    "dir": "0.23.0-zd2ccb75f",
+    "id": "d2ccb75f",
     "patches": [
       {
-        "patch": "patches/designcraft.patch",
+        "patch": "rules/designcraft.toml",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
       },
       {
-        "patch": "zuujis-craft/craft-libs:web-recovery@26704d38f0",
+        "patch": "Zuujis/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-z01335f14",
-    "sha256": "4d897e5d6638f7f2347e8a0b707f68e521cde5d395fe8f53ee6f4158d8163cd5",
-    "source": "7aa032d4b347ba40a620c99d291f6672064cf711",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-zd2ccb75f",
+    "sha256": "0922f59d3d5121ff79a335054fbed0d6db918b6bb3a81c45a883a2217d068135",
+    "source": "357d60acb500c834c1bbeb9d8d845fb95f9d9665",
     "upstream_tag": "v0.23.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/designcraft-0.23.0-z01335f14/designcraft-web-0.23.0.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/designcraft-0.23.0-zd2ccb75f/designcraft-web-0.23.0.zip",
     "version": "0.23.0"
   },
   "effectcraft": {
