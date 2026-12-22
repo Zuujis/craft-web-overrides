@@ -8,8 +8,9 @@ Tested are the library crates (crates/<name>) and the app crates (apps/<name>, s
 from storytold's release, and for each library override the app uses, the crates that override changes. Of those, tests
 written for a browser run in headless Chrome.
 
-They run in two parts, each on its own machine, because compiling is what takes long: `libraries` is the app's library
-crates, `app` the app crates and the library overrides.
+They run in three parts, each on its own machine, because compiling is what takes long: `units` is the tests inside the
+app's library crates, `programs` their other tests (tests/*.rs and the examples in their documentation), and `app` the app
+crates and the library overrides. The first two are apart because a library's own tests need it compiled another way.
 
 A test that fails is run again with nothing beside it: some of storytold's fail now and then while thousands of others
 run. When it still fails, it is run on storytold's release without the patch. When it fails there too, it says nothing about
@@ -22,7 +23,8 @@ import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MINUTES = 100
-PARTS = ("libraries", "app")
+PARTS = ("units", "programs", "app")
+LIBRARY = {"lib", "rlib", "cdylib", "dylib", "staticlib", "proc-macro"}
 # An app crate has few tests, over in seconds, but optimizing all it is made of for them took up to 25 minutes.
 QUICK = ("--config", "profile.dev.opt-level=0", "--config", 'profile.dev.package."*".opt-level=0')
 # Every passed test prints a line; an app can have over ten thousand.
@@ -54,6 +56,23 @@ def touched_crates(src, tag):
         if name:
             found[name[1]] = f"{parts[0]}/{parts[1]}"
     return dict(sorted(found.items()))
+
+
+def target_kinds(src, packages):
+    """What the packages are made of: lib, bin, test, …"""
+    known = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=src,
+                                      capture_output=True, text=True, check=True).stdout)["packages"]
+    return {kind for package in known if package["name"] in packages for target in package["targets"] for kind in target["kind"]}
+
+
+def library_options(kinds, part):
+    """The options of each cargo run that a part of the library crates' tests takes. Together the two parts run what a
+    plain `cargo test` does; asking cargo for a kind that is not there is an error."""
+    has_library = bool(kinds & LIBRARY)
+    if part == "units":
+        options = ["--lib"] * has_library + ["--bins"] * ("bin" in kinds)
+        return [options] if options else []
+    return [["--test", "*"]] * ("test" in kinds) + [["--doc"]] * has_library
 
 
 def failed_tests(output):
@@ -179,9 +198,10 @@ def test_library(src, base):
 def test(src, out, prepared, part):
     """The results of one part of what our fixes change in the app, together."""
     crates = touched_crates(src, prepared["tag"])
-    if part == "libraries":
+    if part != "app":
         names = [name for name, folder in crates.items() if folder.startswith("crates/")]
-        results = [test_group(src, prepared["tag"], names, False)]
+        runs = library_options(target_kinds(src, names), part) if names else []
+        results = [test_group(src, prepared["tag"], names, False, options) for options in runs]
     else:
         names = [name for name, folder in crates.items() if folder.startswith("apps/")]
         results = [test_group(src, prepared["tag"], names, True, QUICK)]

@@ -2,7 +2,7 @@
 # Builds one prepared app's web zip the way storytold's release `web` job does.
 #
 #   tools/build.sh <app> <checkout prepared by prepare.py> <result dir>
-#   tools/build.sh <app> <checkout prepared by prepare.py> <result dir> test <libraries|app>
+#   tools/build.sh <app> <checkout prepared by prepare.py> <result dir> test <units|programs|app>
 #
 # Needs git, trunk and rustup. The zip is copied into <result dir>. With `test`, nothing is built for the web: the
 # crates the patch touches are tested with the same toolchain, translations, fonts and libraries (test_patch.py).
@@ -130,7 +130,7 @@ if [ "$mode" = test ]; then
   export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_STRIP=symbols
   # Rust brings a fast linker for x86 only; on ARM it uses the machine's, which is slow. For VectorCraft's libraries
   # mold saves about 6 of 32 minutes. (-Zthreads saved nothing on equally fast machines, 2026-12.)
-  if [ "$5" = libraries ] && command -v mold >/dev/null; then
+  if [ "$5" != app ] && command -v mold >/dev/null; then
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Clink-arg=-fuse-ld=mold"
   fi
   python3 -I "$tools/test_patch.py" run "$src" "$out" "$5"

@@ -141,12 +141,12 @@ class Tests(unittest.TestCase):
                 return publish.test_problem("a", "1")
 
     def test_every_part_must_have_passed_for_this_build(self):
-        self.assertIsNone(self.problem(libraries={}, app={}))
-        self.assertIn("did not finish", self.problem(libraries={}))
-        self.assertIn("another build", self.problem(libraries={}, app={"id": "2"}))
-        self.assertIn("another build", self.problem(libraries={}, app={"part": "libraries"}))
-        self.assertEqual(self.problem(libraries={"passed": False, "failed": ["x::y"]}, app={}), "tests failed: x::y")
-        self.assertIn("did not build", self.problem(libraries={}, app={"passed": False}))
+        self.assertIsNone(self.problem(units={}, programs={}, app={}))
+        self.assertIn("did not finish", self.problem(units={}, app={}))
+        self.assertIn("another build", self.problem(units={}, programs={}, app={"id": "2"}))
+        self.assertIn("another build", self.problem(units={}, programs={}, app={"part": "units"}))
+        self.assertEqual(self.problem(units={"passed": False, "failed": ["x::y"]}, programs={}, app={}), "tests failed: x::y")
+        self.assertIn("did not build", self.problem(units={}, programs={}, app={"passed": False}))
 
 
 class Start(unittest.TestCase):

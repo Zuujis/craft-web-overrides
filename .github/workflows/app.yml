@@ -151,16 +151,16 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Tests everything our fixes change, beside the build, in two parts at the same time. Nothing is published unless both
-  # pass. The part with browser tests needs a machine that has Chrome, which the ARM ones lack.
+  # Tests everything our fixes change, beside the build, in three parts at the same time. Nothing is published unless
+  # all pass. The part with browser tests needs a machine that has Chrome, which the ARM ones lack.
   test:
     needs: original
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        part: [libraries, app]
-    runs-on: ${{ matrix.part == 'libraries' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+        part: [units, programs, app]
+    runs-on: ${{ matrix.part == 'app' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 240
     continue-on-error: true
     permissions:

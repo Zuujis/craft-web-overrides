@@ -155,7 +155,7 @@ def app_dir(results_dir, app, kind="result"):
 
 
 # The parts tools/test_patch.py tests an app in, each in its own job.
-TEST_PARTS = ("libraries", "app")
+TEST_PARTS = ("units", "programs", "app")
 
 
 def test_problem(app, ident):

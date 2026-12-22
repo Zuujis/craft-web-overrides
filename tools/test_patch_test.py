@@ -50,7 +50,7 @@ class TestPatch(unittest.TestCase):
             json.dump({"libs": {"l": {"base": self.base}}}, f)
 
     def run_with(self, answer, alone=None):
-        """Both parts' result, together, when cargo answers (packages, patched?, options) with (passed, output), and
+        """All parts' result, together, when cargo answers (packages, patched?, options) with (passed, output), and
         `alone` to failed tests that run again one at a time."""
         calls = []
 
@@ -60,10 +60,11 @@ class TestPatch(unittest.TestCase):
             return alone if threads and alone else answer(packages, patched, options)
 
         with mock.patch.object(test_patch, "cargo_test", cargo), mock.patch.object(test_patch, "ROOT", self.out), \
+                mock.patch.object(test_patch, "target_kinds", lambda src, names: {"lib", "test"}), \
                 mock.patch.object(test_patch, "browser_test", lambda src, packages, tools: answer(["browser"], True, ())[0]), \
                 contextlib.redirect_stdout(io.StringIO()):
             parts = [test_patch.test(self.src, self.out, self.prepared, part) for part in test_patch.PARTS]
-        result = {key: sorted(name for r in parts for name in r[key]) for key in ("packages", "failed", "ignored")}
+        result = {key: sorted({name for r in parts for name in r[key]}) for key in ("packages", "failed", "ignored")}
         result["passed"] = all(r["passed"] for r in parts)
         self.assertEqual(git(self.src, "rev-parse", "HEAD"), self.head)
         return result, calls
@@ -72,7 +73,13 @@ class TestPatch(unittest.TestCase):
         result, calls = self.run_with(lambda *a: (True, ""))
         self.assertTrue(result["passed"])
         self.assertEqual(result["packages"], ["a-engine", "a-web", "keep"])
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 5)
+
+    def test_the_library_parts_together_run_every_test(self):
+        both = lambda kinds: [test_patch.library_options(kinds, part) for part in ("units", "programs")]
+        self.assertEqual(both({"lib", "bin", "test", "example"}), [[["--lib", "--bins"]], [["--test", "*"], ["--doc"]]])
+        self.assertEqual(both({"rlib"}), [[["--lib"]], [["--doc"]]])
+        self.assertEqual(both({"bin", "test"}), [[["--bins"]], [["--test", "*"]]])
 
     def test_each_part_can_fail_the_app(self):
         for part in ("a-engine", "a-web", "keep", "browser"):
