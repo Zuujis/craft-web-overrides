@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 12:06 UTC.
+Last run 2026-12-22 13:50 UTC.
 
 | App | Result |
 | --- | --- |
@@ -11,7 +11,7 @@ Last run 2026-12-22 12:06 UTC.
 | filmcraft | built filmcraft-0.21.1-z859b7c79 |
 | gridcraft | built gridcraft-0.20.0-z8ddf2522 |
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
-| photocraft | built photocraft-0.24.6-zc379f09b |
+| photocraft | built photocraft-0.24.6-z9d61817c |
 | soundcraft | built soundcraft-0.21.0-zbf419148 |
 | vectorcraft | failed: no result (see the run log); serving storytold's release |
 | wordcraft | built wordcraft-0.21.0-zc35db658 |
@@ -25,6 +25,6 @@ Last run 2026-12-22 12:06 UTC.
 - **filmcraft** 0.21.1-z859b7c79 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-z859b7c79)): patches/filmcraft.patch
 - **gridcraft** 0.20.0-z8ddf2522 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/gridcraft-0.20.0-z8ddf2522)): patches/gridcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
 - **pdfcraft** 0.23.2-z75b8a23a ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a)): patches/pdfcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
-- **photocraft** 0.24.6-zc379f09b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-zc379f09b)): patches/photocraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
+- **photocraft** 0.24.6-z9d61817c ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z9d61817c)): patches/photocraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
 - **soundcraft** 0.21.0-zbf419148 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-zbf419148)): patches/soundcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
 - **wordcraft** 0.21.0-zc35db658 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.21.0-zc35db658)): patches/wordcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0

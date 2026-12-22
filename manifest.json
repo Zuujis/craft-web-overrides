@@ -136,23 +136,23 @@
     "version": "0.23.2"
   },
   "photocraft": {
-    "dir": "0.24.6-zc379f09b",
-    "id": "c379f09b",
+    "dir": "0.24.6-z9d61817c",
+    "id": "9d61817c",
     "patches": [
       {
         "patch": "patches/photocraft.patch",
-        "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
+        "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override. The v0.24.6 package also left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
       },
       {
         "patch": "zuujis-craft/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-zc379f09b",
-    "sha256": "e7f8acd28ca2d9171b9f1a93163a2ab98d12ca1b00b061408dfa014f474d6ce9",
-    "source": "dd478757e9474d72a80d695c0148ec8ee2f37e7a",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z9d61817c",
+    "sha256": "15b390efc5156194763516ab5c42ff229ee0d8c99096f76ff0f7ac5b50ec3b34",
+    "source": "6f4ce48f546e35e2b336ccc678556368411de6e1",
     "upstream_tag": "v0.24.6",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.24.6-zc379f09b/photocraft-web-0.24.6.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.24.6-z9d61817c/photocraft-web-0.24.6.zip",
     "version": "0.24.6"
   },
   "soundcraft": {
