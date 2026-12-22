@@ -136,23 +136,27 @@
     "version": "0.23.2"
   },
   "photocraft": {
-    "dir": "0.24.6-z9d61817c",
-    "id": "9d61817c",
+    "dir": "0.24.6-z77ed04dc",
+    "id": "77ed04dc",
     "patches": [
       {
-        "patch": "patches/photocraft.patch",
-        "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override. The v0.24.6 package also left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
+        "patch": "rules/photocraft.toml",
+        "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
       },
       {
-        "patch": "zuujis-craft/craft-libs:web-recovery@26704d38f0",
+        "patch": "rules/photocraft-snippets.toml",
+        "why": "The v0.24.6 package left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
+      },
+      {
+        "patch": "Zuujis/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z9d61817c",
-    "sha256": "15b390efc5156194763516ab5c42ff229ee0d8c99096f76ff0f7ac5b50ec3b34",
-    "source": "6f4ce48f546e35e2b336ccc678556368411de6e1",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z77ed04dc",
+    "sha256": "d70cf20e5025404d369639a9414603a745eafd32fef2e42ec464033a71f200ab",
+    "source": "78b8f6e3d8ef39449bc34ab669ab70f2ec15d8bf",
     "upstream_tag": "v0.24.6",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.24.6-z9d61817c/photocraft-web-0.24.6.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.24.6-z77ed04dc/photocraft-web-0.24.6.zip",
     "version": "0.24.6"
   },
   "soundcraft": {
