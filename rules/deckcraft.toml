@@ -1,4 +1,5 @@
-# Unsaved presentations are copied to IndexedDB and reopened after a reload or crash.
+# Unsaved presentations are copied to IndexedDB and reopened after a reload or crash. A presentation saved as a download
+# counts as saved: otherwise it would come back as unsaved work, and leaving would ask about it.
 
 [[already]]
 file = "apps/deckcraft-web/Cargo.toml"
@@ -71,3 +72,16 @@ file = "apps/deckcraft-web/src/**/*.rs"
 in = ['impl eframe::App for WebShell', 'fn logic']
 at = 'end'
 insert = 'self.recovery.tick(&self.app, ctx);'
+
+[[edit]]
+file = "crates/ui-egui/src/**/*.rs"
+in = ['fn save_as_dialog']
+replace = 'Ok(bytes) => dl(&suggested, &bytes),'
+with = '''
+Ok(bytes) => {
+                    dl(&suggested, &bytes);
+                    if let Err(e) = deckcraft_engine::cmd::file::mark_saved(&mut self.session, None) {
+                        self.set_status(e.to_string());
+                    }
+                }
+'''

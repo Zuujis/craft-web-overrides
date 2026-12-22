@@ -94,7 +94,7 @@
       "patches": [
         {
           "rules": "rules/deckcraft.toml",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash",
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash. A presentation saved as a download now counts as saved",
           "checks": [
             "asks_before_leaving",
             "survives_refresh",

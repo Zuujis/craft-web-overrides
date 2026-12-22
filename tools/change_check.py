@@ -68,14 +68,11 @@ const done = arguments[arguments.length - 1];
   return files;
 })().then(done, () => done({}));
 """
-# An idle page draws no frames, and PDFCraft answers only while it draws.
-KEEP_DRAWING = """
-let x = 4;
-clearInterval(window.keepDrawing);
-window.keepDrawing = setInterval(() => {
-  x = 9 - x;
-  document.querySelector("canvas").dispatchEvent(new PointerEvent("pointermove", {clientX: x, clientY: 5, bubbles: true}));
-}, 200);
+# Runs a page script without waiting for it. An idle page draws no frames, and PDFCraft answers only while it draws, so
+# the mouse has to move in the meantime.
+STARTED_ONLY = """
+window.testAnswer = null;
+(function () { %s })((answer) => { window.testAnswer = answer; });
 """
 IN_DOCUMENT = "return JSON.stringify(await w.docInspect()).includes(m);"
 
@@ -88,6 +85,9 @@ class App:
     """How to work an app through the commands its page offers (window.<app>). `w` is that object, `x` runs a command and
     `m` is the text to put into the document."""
 
+    # Whether its page answers only while it draws.
+    sleeps = False
+
     def __init__(self, name, edit, find=IN_DOCUMENT, new="", query="", keep="", clicks=()):
         self.name = name
         self.scripts = {"edit": edit, "find": find, "new": new, "keep": keep}
@@ -97,10 +97,13 @@ class App:
 
     def do(self, tab, step, marker=""):
         script = self.scripts[step]
-        return tab.page(self.name, script, marker) if script else None
+        return self.ask(tab, script, marker) if script else None
+
+    def ask(self, tab, script, marker=""):
+        return tab.page(self.name, script, marker, moving=self.sleeps)
 
     def ready(self, tab):
-        tab.page(self.name, "await w.commands();")
+        self.ask(tab, "await w.commands();")
 
     def new(self, tab):
         self.do(tab, "new")
@@ -134,13 +137,11 @@ class App:
 class PdfCraft(App):
     """Its documents hold no text we could search for, so the number of pages is the mark."""
     PAGES = {"Marker one": 2, "Marker two": 3}
-
-    def ready(self, tab):
-        tab.run(KEEP_DRAWING)
-        super().ready(tab)
+    sleeps = True
 
     def has(self, tab, marker):
-        return tab.page(self.name, "return (await w.docInspect()).documents.map((d) => d.pages);").count(self.PAGES[marker]) > 0
+        pages = self.ask(tab, "return (await w.docInspect()).documents.map((d) => d.pages);")
+        return self.PAGES[marker] in pages
 
     def recover(self, tab, marker="Marker one"):
         # "Recover unsaved documents?"
@@ -186,12 +187,15 @@ APPS = {app.name: app for app in (
     App("wordcraft", "await x('text.insert', {text: m});",
         "return JSON.stringify(await x('document.text', {})).includes(m);",
         new="await x('file.new', {});"),
-    # "Recover" is right of "Discard": coming from the right reaches it first.
+    # "Recover" is right of "Discard", at the left end of the dialog: coming from the right reaches it first.
     App("soundcraft", "await x('markers.add', {name: m});", query="?empty", new="await x('session.new', {});",
-        clicks=[(x, y) for y in range(-110, -20, 14) for x in range(220, 0, -30)]),
+        clicks=[(x, y) for y in (-42, -54, -30, -66, -78) for x in range(40, -101, -20)]),
     # "Open" in a list of one or two drawings; "Discard" is 60 to its right.
     App("cadcraft", "await x('text', {at: [1, 1], text: m});", clicks=[(31, -6), (31, -20), (31, 6)]),
-    PdfCraft("pdfcraft", "await x('page.insert_blank', {});", new="await x('create.blank', {});",
+    PdfCraft("pdfcraft", """
+const open = (await w.docInspect()).documents.find((d) => d.active);
+for (let pages = open.pages; pages < (m === "Marker two" ? 3 : 2); pages++) await x('page.insert_blank', {});
+""", new="await x('create.blank', {});",
              query="?control=1"),
     App("vectorcraft", """
 await x('shape.rectangle', {x: 40, y: 40, width: 90, height: 60});
@@ -225,7 +229,7 @@ class Tab(start_check.Browser):
         self.call("POST", "/goog/cdp/execute", {"cmd": "Page.addScriptToEvaluateOnNewDocument",
                                                  "params": {"source": SAVE_DIALOG}})
 
-    def page(self, app, script, marker=""):
+    def page(self, app, script, marker="", moving=False):
         text = f"""
 const done = arguments[arguments.length - 1];
 (async () => {{
@@ -233,10 +237,24 @@ const done = arguments[arguments.length - 1];
   {script}
 }})().then((value) => done({{value: value === undefined ? null : value}}), (e) => done({{error: String(e && e.message || e)}}));
 """
-        answer = self.run(text, wait=True)
+        answer = self.run_moving(text) if moving else self.run(text, wait=True)
         if "error" in answer:
             raise Failed(f"{app} answered: {answer['error'][:400]}")
         return answer["value"]
+
+    def run_moving(self, text):
+        """Runs an asynchronous script and moves the mouse until it is done, which keeps the app drawing."""
+        self.run(STARTED_ONLY % text)
+        begin = time.monotonic()
+        x = 300
+        while time.monotonic() - begin < 40:
+            x = 700 - x
+            move = {"type": "pointerMove", "duration": 50, "x": x, "y": 300}
+            self.call("POST", "/actions", {"actions": [{"type": "pointer", "id": "mouse", "actions": [move]}]})
+            answer = self.run("return window.testAnswer;")
+            if answer:
+                return answer
+        raise Failed("the page gave no answer within 40 s, although the mouse moved")
 
     def asks(self):
         return self.run(ASKS) is True
