@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 16:41 UTC.
+Last run 2026-12-22 16:59 UTC.
 
 | App | Result |
 | --- | --- |
@@ -24,7 +24,7 @@ Last run 2026-12-22 16:41 UTC.
 - **effectcraft** 0.27.0-za43f688b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/effectcraft-0.27.0-za43f688b)): patches/effectcraft.patch
 - **filmcraft** 0.21.1-zace19cb9 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-zace19cb9)): rules/filmcraft.toml
 - **gridcraft** 0.20.0-ze6153f65 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/gridcraft-0.20.0-ze6153f65)): rules/gridcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
-- **pdfcraft** 0.23.2-z75b8a23a ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a)): patches/pdfcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
+- **pdfcraft** 0.23.2-z75b8a23a ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a)): patches/pdfcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0
 - **photocraft** 0.24.6-z77ed04dc ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z77ed04dc)): rules/photocraft.toml; rules/photocraft-snippets.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **soundcraft** 0.21.0-ze86a3d69 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-ze86a3d69)): rules/soundcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **wordcraft** 0.21.0-zc35db658 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.21.0-zc35db658)): patches/wordcraft.patch; zuujis-craft/craft-libs:web-recovery@26704d38f0
