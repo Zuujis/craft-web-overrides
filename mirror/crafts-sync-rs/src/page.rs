@@ -102,12 +102,57 @@ pub fn app_info(app: &str) -> Info {
             "Sd",
             "Multitrack editing, a full mixer with plugins, sends and automation, MIDI, recording and bouncing.",
         ),
+        "figcraft" => (
+            "FigCraft",
+            "Interface design &amp; prototyping",
+            "Fg",
+            "Frames, auto layout, components and variants, vector networks, styles, variables and prototypes.",
+        ),
         _ => {
             return Info { name: app.to_owned(), kind: "", tile: app.chars().take(2).collect(), desc: "" };
         }
     };
     Info { name: n.to_owned(), kind: k, tile: t.to_owned(), desc: d }
 }
+
+/// An app's own page with what search engines and screen readers need and the release leaves out: a title saying what
+/// the app is, a description, its address and a heading. What the page already has stays as it is, so a page done
+/// before comes back unchanged. An app we have no text for is left alone.
+pub fn describe(html: &str, app: &str) -> String {
+    let info = app_info(app);
+    if info.desc.is_empty() {
+        return html.to_owned();
+    }
+    let mut out = html.to_owned();
+    let bare = format!("<title>{}</title>", info.name);
+    out = out.replacen(&bare, &format!("<title>{}: {} in your browser</title>", info.name, info.kind), 1);
+    let has = |text: &str| out.to_ascii_lowercase().contains(text);
+    let mut head = String::new();
+    if !has("name=\"description\"") {
+        // the text is HTML already, and holds no quotes
+        head.push_str(&format!("<meta name=\"description\" content=\"{}\">\n", info.desc));
+    }
+    if !has("rel=\"canonical\"") {
+        head.push_str(&format!("<link rel=\"canonical\" href=\"https://craft.zuujis.com/{app}/\">\n"));
+    }
+    if let Some(end) = out.find("</head>") {
+        out.insert_str(end, &head);
+    }
+    // The app draws on a canvas, so the heading is for those who can't see it: out of sight, out of the layout.
+    if !out.contains(HEADING_ID)
+        && let Some(body) = out.find("<body")
+        && let Some(open) = out[body..].find('>')
+    {
+        let heading = format!(
+            "\n<h1 {HEADING_ID} style=\"position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap\">{}: {}</h1>",
+            info.name, info.kind
+        );
+        out.insert_str(body + open + 1, &heading);
+    }
+    out
+}
+
+const HEADING_ID: &str = "id=\"zuujis-app-name\"";
 
 /// Crash recovery we've checked: EffectCraft and FilmCraft have their own (our patches fix it on Safari); the
 /// others only get it from our patches (craft-web-recovery). LightCraft isn't labelled until tested.
@@ -213,6 +258,35 @@ mod tests {
         // effectcraft has its own recovery either way
         let p = render(&[Served { app: "effectcraft", version: "0.19.0", over: None, icon_mtime: None }]);
         assert!(p.contains("class=\"r ok\""));
+    }
+
+    #[test]
+    fn app_pages_say_what_the_app_is() {
+        let html = "<html><head><title>PhotoCraft</title></head><body class=\"x\"><canvas></canvas></body></html>";
+        let out = describe(html, "photocraft");
+        assert!(out.contains("<title>PhotoCraft: Image editor in your browser</title>"), "{out}");
+        assert!(out.contains("<meta name=\"description\" content=\"Layers, masks,"), "{out}");
+        assert!(out.contains("<link rel=\"canonical\" href=\"https://craft.zuujis.com/photocraft/\">\n</head>"), "{out}");
+        assert!(out.contains("<body class=\"x\">\n<h1 id=\"zuujis-app-name\""), "{out}");
+        assert!(out.contains(">PhotoCraft: Image editor</h1><canvas>"), "{out}");
+        assert_eq!(describe(&out, "photocraft"), out, "done once");
+    }
+
+    #[test]
+    fn an_app_page_keeps_its_own_words() {
+        let html = "<head><title>EffectCraft 2</title><meta name=\"description\" content=\"own\"></head><body></body>";
+        let out = describe(html, "effectcraft");
+        assert!(out.contains("<title>EffectCraft 2</title>"), "{out}");
+        assert_eq!(out.matches("name=\"description\"").count(), 1, "{out}");
+        assert_eq!(describe(html, "xyzcraft"), html, "nothing known, nothing added");
+    }
+
+    #[test]
+    fn descriptions_fit_an_attribute() {
+        for app in crate::sync::DEFAULT_APPS.split(' ').chain(["figcraft"]) {
+            let info = app_info(app);
+            assert!(!info.desc.is_empty() && !info.desc.contains(['"', '<']), "{app}");
+        }
     }
 
     #[test]

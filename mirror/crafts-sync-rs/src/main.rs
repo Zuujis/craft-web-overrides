@@ -4,7 +4,7 @@
 //! craft-web-overrides' manifest.json lists the app, that repo's patched build (checked against the manifest's
 //! sha256). Unpacked into versions/<ver>, public link flipped atomically, the last 3 versions kept, gzip and
 //! brotli copies made, icons fetched daily, landing page regenerated.
-//! Source: https://gitea.zuujis.com/zuujis-craft/craft-web-overrides (mirror/crafts-sync-rs).
+//! Source: https://github.com/Zuujis/craft-web-overrides (mirror/crafts-sync-rs).
 use crafts_sync::{http::Ureq, sync, util::iso};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};

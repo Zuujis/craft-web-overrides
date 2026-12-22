@@ -130,4 +130,8 @@ if grep -qxF "$app" < <(tr ' ' '\n' <<<"${DEFER_WASM_OPT_APPS:-}"); then
 else
   timeout "${BUILD_MINUTES:-90}m" packaging/web/package.sh
 fi
+# A page that imports a file the package lacks never finishes loading, so such a package isn't published.
+for package in dist/release/"$app"-web-*.zip; do
+  python3 -I "$tools/check_imports.py" "$package"
+done
 cp dist/release/"$app"-web-*.zip "$out/"

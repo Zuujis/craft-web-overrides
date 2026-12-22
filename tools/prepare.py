@@ -16,11 +16,14 @@ Writes <result dir>/result.json and prints `build=true|false` for $GITHUB_OUTPUT
   (the web build isn't `--locked`, so cargo itself adds a dependency the library gained);
 - `id` hashes the release tag, the patch files and the library commits, so the same inputs never build twice:
   `build=false` when the manifest already has that id (unless --force).
-A patch that doesn't apply fails the run; the mirror then serves storytold's release without patches.
+- a patch file that conflicts only in Cargo.toml or Cargo.lock is resolved here: Cargo.toml keeps both sides (it must
+  still be valid TOML), and Cargo.lock stays the release's, to which cargo adds what the patch needs.
+A patch that otherwise doesn't apply fails the run; the mirror then serves storytold's release without patches until
+tools/autofix.py has ported the patch.
 Everything comes from storytold on GitHub plus the files in this repository.
 Needs git. GH_TOKEN is optional, for a higher GitHub API limit (only public data is read).
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, urllib.parse, urllib.request
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
 
 UPSTREAM = "storytold"
 # A release version becomes a git ref, a release name here and a directory name on the mirror.
@@ -114,6 +117,15 @@ def build_libs(libs, out):
     return commits
 
 
+def manifest_uses(src, repo, branch):
+    """The dependencies that the checkout's Cargo.toml files take from this branch of this library."""
+    used = set()
+    line = re.compile(rf'^([\w-]+) *= *\{{[^\n]*"https://github\.com/{re.escape(repo)}(?:\.git)?"[^\n]*branch *= *"{re.escape(branch)}"', re.M)
+    for name in git(src, "ls-files", "--", "Cargo.toml", "**/Cargo.toml").stdout.splitlines():
+        used.update(line.findall(open(os.path.join(src, name)).read()))
+    return sorted(used)
+
+
 def lib_uses(src, libs, commits):
     """Point this checkout's Cargo.lock at each library override's commit; the ones used:
     [{lib, branch, why, commit, packages, patch}]."""
@@ -130,13 +142,50 @@ def lib_uses(src, libs, commits):
             elif line.startswith(f'source = "{source}') and current:
                 packages.append(current)
         if not packages:
+            # The lock is the release's when the patch's own didn't apply; cargo adds the library during the build.
+            packages = manifest_uses(src, repo, branch)
+        if not packages:
             continue
         lock = re.sub(re.escape(source) + r"[0-9a-f]{40}", source + commits[name], lock)
         uses.append({"lib": name, "branch": lib["branch"], "why": lib.get("why", ""), "commit": commits[name],
                      "packages": sorted(set(packages)), "patch": sha256(patch_path(lib["patch"]))})
-    if uses:
+    if uses and lock:
         open(lock_path, "w").write(lock)
     return uses
+
+
+def resolve_manifests(run_git, src):
+    """Resolves what `git apply --3way` left unmerged in Cargo.toml and Cargo.lock files, and stages it. Returns the
+    files that still conflict. `run_git(*args, check=...)` runs git in the checkout `src`."""
+    import tomllib
+    left = []
+    for name in run_git("diff", "--name-only", "--diff-filter=U").stdout.splitlines():
+        base = os.path.basename(name)
+        if base == "Cargo.lock":
+            run_git("checkout", "--ours", "--", name)
+            run_git("add", "--", name)
+            continue
+        if base != "Cargo.toml":
+            left.append(name)
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            sides = []
+            for stage, side in ((2, "release"), (1, "base"), (3, "patch")):
+                r = run_git("show", f":{stage}:{name}", check=False)
+                sides.append(os.path.join(tmp, side))
+                with open(sides[-1], "w") as f:
+                    f.write(r.stdout if r.returncode == 0 else "")
+            merged = subprocess.run(["git", "merge-file", "-p", "--union", *sides], capture_output=True, text=True).stdout
+        try:
+            # The same key twice (two versions of one line) is an error, so only independent additions pass.
+            tomllib.loads(merged)
+        except tomllib.TOMLDecodeError:
+            left.append(name)
+            continue
+        with open(os.path.join(src, name), "w") as f:
+            f.write(merged)
+        run_git("add", "--", name)
+    return left
 
 
 def apply_patch_file(src, patch, tag):
@@ -146,7 +195,8 @@ def apply_patch_file(src, patch, tag):
     if git(src, "apply", "--reverse", "--check", path, check=False).returncode == 0:
         return None
     r = git(src, "apply", "--3way", "--index", path, check=False)
-    if r.returncode != 0:
+    conflicted = r.returncode != 0 and git(src, "diff", "--name-only", "--diff-filter=U").stdout
+    if r.returncode != 0 and (not conflicted or resolve_manifests(lambda *args, check=True: git(src, *args, check=check), src)):
         git(src, "reset", "-q", "--hard", "HEAD")
         sys.exit(f"{patch['patch']} doesn't apply to {tag}; update the patch or drop it.\n{r.stdout}{r.stderr}")
     git(src, "commit", "-q", "-m", f"Override: {patch['patch']}")
@@ -208,7 +258,7 @@ def main():
         lib_commits = build_libs(overrides["libs"], a.out)
         libs = lib_uses(a.src, overrides["libs"], lib_commits)
         if libs:
-            git(a.src, "commit", "-q", "-a", "-m", "Override: library commits")
+            git(a.src, "commit", "-q", "-a", "--allow-empty", "-m", "Override: library commits")
     version = tag.lstrip("v")
     inputs = [tag, [p.get("sha256") or p["commits"] for p in applied]] + ([[[u["commit"], u["patch"]] for u in libs]] if libs else [])
     ident = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:8]

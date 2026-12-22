@@ -4,6 +4,9 @@
 #
 # Each build job runs other people's build scripts, so it has read-only permissions and no token in its checkout.
 # Only the publish job can write, and it runs this repository's own code from main.
+#
+# An app that fails doesn't fail the run: tools/autofix.py ports its patch and starts a new build. The last job fails
+# (and GitHub sends its email) only when an app has been failing for days.
 name: Build overrides
 
 on:
@@ -59,6 +62,7 @@ jobs:
     if: needs.releases.outputs.apps != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 200
+    continue-on-error: true
     strategy:
       fail-fast: false
       # A few at a time keeps the load on GitHub (and on storytold's downloads) modest.
@@ -152,7 +156,7 @@ jobs:
       - name: Commit manifest
         run: |
           set -euo pipefail
-          git add manifest.json STATUS.md tried.json
+          git add manifest.json STATUS.md tried.json failing.json
           if git diff --cached --quiet; then
             echo "Nothing changed"
             exit 0
@@ -161,3 +165,16 @@ jobs:
           git config user.email "craft-web-overrides@users.noreply.github.com"
           git commit -q -m "Update manifest and status"
           git push -q origin HEAD:main
+
+  overdue:
+    needs: [releases, publish]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Look for apps that stay failed
+        run: python3 -I tools/overdue.py

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_APPS: &str = "photocraft filmcraft lightcraft vectorcraft pdfcraft effectcraft designcraft wordcraft gridcraft deckcraft cadcraft soundcraft";
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/raw/branch/main/manifest.json";
+    "https://raw.githubusercontent.com/Zuujis/craft-web-overrides/main/manifest.json";
 const OWNER: &str = "storytold";
 /// Not in the bash version: bounds on what one release may make us write.
 const MAX_ZIP: u64 = 2 << 30;
@@ -173,6 +173,7 @@ fn sync_app(cfg: &Config, http: &dyn Http, app: &str, over: Option<&Override>, l
         remove_any(&inner.join(junk));
     }
     externalize_scripts(&inner)?;
+    describe_page(&inner, app)?;
     gzip_all(&inner);
     fs::create_dir_all(root.join("apps").join(app).join("versions"))?;
     remove_any(&dest);
@@ -290,19 +291,33 @@ pub fn externalize_scripts(dir: &Path) -> R<bool> {
     if files.is_empty() {
         return Ok(false);
     }
-    // the scripts first, then the page that asks for them, each whole
-    for (name, body) in files.iter().map(|(n, b)| (n.as_str(), b.as_str())).chain([("index.html", new.as_str())]) {
-        let tmp = dir.join(format!(".{name}.new"));
-        fs::write(&tmp, body)?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
-        fs::rename(&tmp, dir.join(name))?;
+    // the scripts first, then the page that asks for them
+    for (name, body) in &files {
+        put(dir, name, body)?;
     }
-    // the compressed copies still hold the old page
+    replace_page(dir, &new)?;
+    Ok(true)
+}
+
+/// Gives an app's page its description, address and heading (`page::describe`). Returns whether the page changed.
+pub fn describe_page(dir: &Path, app: &str) -> R<bool> {
+    let html = fs::read_to_string(dir.join("index.html"))?;
+    let new = page::describe(&html, app);
+    if new == html {
+        return Ok(false);
+    }
+    replace_page(dir, &new)?;
+    Ok(true)
+}
+
+/// Writes a new `index.html` and makes its compressed copies again: the old ones still hold the old page.
+fn replace_page(dir: &Path, html: &str) -> R<()> {
+    put(dir, "index.html", html)?;
     for s in [".gz", ".br"] {
-        remove_any(&with_suffix(&page, s));
+        remove_any(&with_suffix(&dir.join("index.html"), s));
     }
     gzip_all(dir);
-    Ok(true)
+    Ok(())
 }
 
 /// The page with its inline scripts replaced by `src` tags, and the files those ask for. Comments and data blocks
@@ -365,6 +380,11 @@ fn externalize_pass(root: &Path, log: &dyn Fn(&str)) {
                 Ok(true) => log(&format!("{shown}: moved inline scripts into files")),
                 Ok(false) => {}
                 Err(e) => log(&format!("{shown}: could not move inline scripts: {e}")),
+            }
+            match describe_page(&dir, &app.file_name().to_string_lossy()) {
+                Ok(true) => log(&format!("{shown}: described the page")),
+                Ok(false) => {}
+                Err(e) => log(&format!("{shown}: could not describe the page: {e}")),
             }
         }
     }
@@ -506,11 +526,11 @@ fn write_page(cfg: &Config, overrides: &BTreeMap<String, Override>) -> R<()> {
     put(&www, "index.html", &page::render(&served))
 }
 
-/// Writes `www/<name>` whole: a reader gets the old file or the new one.
-fn put(www: &Path, name: &str, text: &str) -> R<()> {
-    let new = www.join(format!(".{name}.new"));
+/// Writes `<dir>/<name>` whole: a reader gets the old file or the new one.
+fn put(dir: &Path, name: &str, text: &str) -> R<()> {
+    let new = dir.join(format!(".{name}.new"));
     fs::write(&new, text)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o644))?;
-    fs::rename(&new, www.join(name))?;
+    fs::rename(&new, dir.join(name))?;
     Ok(())
 }

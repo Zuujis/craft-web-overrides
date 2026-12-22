@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publishes the builds of one workflow run and rewrites manifest.json and STATUS.md.
+"""Publishes the builds of one workflow run and rewrites manifest.json, STATUS.md and failing.json.
 
     tools/publish.py <results dir> [app...]     (each app's prepare result.json and zip in <results dir>/result-<app>/;
                                                  with app names, only those are touched)
@@ -148,6 +148,16 @@ def old_status():
     return re.findall(r"^\| ([a-z0-9-]+) \| (.*) \|$", table, re.M)
 
 
+def write_failing(apps):
+    """failing.json: since which day each failed app has been failing. tools/overdue.py reads it."""
+    path = os.path.join(ROOT, "failing.json")
+    since = json.load(open(path)) if os.path.exists(path) else {}
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    with open(path, "w") as f:
+        json.dump({app: since.get(app, today) for app in sorted(apps)}, f, indent=2)
+        f.write("\n")
+
+
 def main():
     results_dir = sys.argv[1]
     overrides = json.load(open(os.path.join(ROOT, "overrides.json")))["apps"]
@@ -218,6 +228,7 @@ def main():
             f.write(f"- **{app}** {e['dir']} ([release]({e['release']})): " + "; ".join(p["patch"] for p in e["patches"]) + "\n")
         if not manifest:
             f.write("Nothing: every app is storytold's own release.\n")
+    write_failing({app for app, text in status if text.startswith("failed")})
     print("\n".join(f"{a}: {t}" for a, t in status))
 
 

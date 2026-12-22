@@ -28,7 +28,7 @@
       "patches": [
         {
           "patch": "patches/photocraft.patch",
-          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
+          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override. The v0.24.6 package also left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
         }
       ]
     },

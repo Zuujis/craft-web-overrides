@@ -50,16 +50,12 @@ pub fn is_plain_app(a: &str) -> bool {
     !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// Where override zips may come from: the project's own releases and nowhere else. The releases moved from GitHub to
-/// Gitea; the old prefix stays trusted until the manifest has no entry left there.
-pub const TRUSTED_OVERRIDE_PREFIXES: [&str; 2] = [
-    "https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/",
-    "https://github.com/zuujis-craft/craft-web-overrides/releases/download/",
-];
+/// Where override zips may come from: the project's own releases and nowhere else.
+pub const TRUSTED_OVERRIDE_PREFIX: &str = "https://github.com/Zuujis/craft-web-overrides/releases/download/";
 
 /// Override zips come from the project's own releases and nowhere else.
 pub fn is_trusted_override_url(u: &str) -> bool {
-    TRUSTED_OVERRIDE_PREFIXES.iter().any(|p| u.starts_with(p))
+    u.starts_with(TRUSTED_OVERRIDE_PREFIX)
 }
 
 /// `${v%-z*}`: the version shown on the page, without the patch id.
@@ -125,10 +121,12 @@ mod tests {
 
     #[test]
     fn urls_and_apps() {
-        assert!(is_trusted_override_url("https://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/a/b.zip"));
-        assert!(is_trusted_override_url("https://github.com/zuujis-craft/craft-web-overrides/releases/download/a/b.zip"));
-        assert!(!is_trusted_override_url("https://gitea.zuujis.com/zuujis-craft/other/releases/download/a/b.zip"));
-        assert!(!is_trusted_override_url("http://gitea.zuujis.com/zuujis-craft/craft-web-overrides/releases/download/a"));
+        assert!(is_trusted_override_url("https://github.com/Zuujis/craft-web-overrides/releases/download/a/b.zip"));
+        assert!(!is_trusted_override_url(
+            "https://github.com/zuujis-craft/craft-web-overrides/releases/download/a/b.zip"
+        ));
+        assert!(!is_trusted_override_url("https://github.com/Zuujis/other/releases/download/a/b.zip"));
+        assert!(!is_trusted_override_url("http://github.com/Zuujis/craft-web-overrides/releases/download/a"));
         assert!(!is_trusted_override_url("https://github.com/zuujiscom/craft-web-overrides/releases/download/a/b.zip"));
         assert!(!is_trusted_override_url("https://evil.example/zuujis-craft/craft-web-overrides/releases/download/"));
         assert!(is_plain_app("photocraft") && !is_plain_app("../x") && !is_plain_app(""));

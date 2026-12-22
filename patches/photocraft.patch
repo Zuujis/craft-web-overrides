@@ -183,3 +183,20 @@ index fe25657051df247ce3797941bac89c38ddb34061..70657aee1821c21a4dfe9cdbd58b4c09
                      if !preset_warnings.is_empty() {
                          photocraft_ui_egui::notices::post(
                              &mut app,
+diff --git a/packaging/web/package.sh b/packaging/web/package.sh
+index 839768bb48daab7849bb3f4d249f06ba1b8ada8e..719a221e04ca812080d728e71aac1b6cd249f28d 100755
+--- a/packaging/web/package.sh
++++ b/packaging/web/package.sh
+@@ -72,6 +72,12 @@ mkdir -p "$WORK/$NAME/app"
+ cp -R "$BOOT/." "$WORK/$NAME/"
+ # The boot module imports the app's glue by this name (it can't know Trunk's content hash).
+ cp "$GLUE" "$WORK/$NAME/app/photocraft-web.js"
++# The glue imports wasm-bindgen's snippets (inline JS from crates such as eframe) relative to
++# itself, as ./snippets/<crate>-<hash>/…, so they ship next to it in app/ (issue #10017). The
++# boot module's own snippets, copied with $BOOT above, stay at the top for it.
++if [[ -d "$APP/snippets" ]]; then
++  cp -R "$APP/snippets" "$WORK/$NAME/app/"
++fi
+ # The parts keep the content hash, so they can be cached forever. Their extension is one no
+ # server knows: a server that recognised gzip might decode it or label it, and the page inflates
+ # the parts itself.

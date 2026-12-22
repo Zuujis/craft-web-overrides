@@ -1,28 +1,34 @@
 #!/usr/bin/env python3
 """Ports a patch that stopped applying to the newest storytold release, and publishes the port.
 
-    tools/autofix.py install          copy this file aside and run it every 30 minutes (macOS LaunchAgent)
+    tools/autofix.py install          copy this file aside and run it every 3 hours (macOS LaunchAgent)
     tools/autofix.py uninstall
     tools/autofix.py run [--app APP] [--dry-run] [--ref COMMIT]
 
-`run` reads STATUS.md. With nothing failed it does nothing and costs nothing. For a failed app it cherry-picks
-the patches onto the release; Claude is called only to resolve conflicts or to fix what then doesn't build or
-pass its tests. The result is pushed to a new branch and overrides.json is pointed at it, which starts the
-build. One attempt per set of inputs: what it can't fix is reported once and left for a person.
+`run` reads STATUS.md on GitHub. With nothing failed it does nothing and costs nothing. For a failed app it applies
+the patch files to the release with a three-way merge, which resolves most changes by itself; Claude is called only
+to resolve the conflicts that are left, or to fix what then doesn't build or pass its tests. The result replaces the
+patch file on GitHub, and a build of that app is started. The same inputs are tried at most TRIES times (a try can be
+cut short by sleep, a restart or a lost connection); then it is reported once and left for a person.
 
 This handles other people's code, so:
 - Claude may only read and edit files in the checkout: no shell, no network, no project settings.
 - Every cargo command runs in a macOS sandbox that hides the home folder and other volumes; only fetching has
   a network. Git's own folder is kept outside the checkout, where neither can write it.
 - A change to a file that neither the patch nor a compiler error names is refused.
-- Nothing from this repository is executed: overrides.json and STATUS.md are read as data. `install` copies
-  this file, so a later push here changes nothing that runs until `install` is run again.
+- Nothing from this repository is executed: overrides.json, STATUS.md and the patches are read as data. `install`
+  copies this file and prepare.py, so a later push here changes nothing that runs until `install` is run again.
+- Pushing uses the GitHub account in VPS Manager, which keeps the token; it is never written to a file or a log.
 """
 import argparse, fcntl, hashlib, json, os, plistlib, re, shutil, subprocess, sys, time, urllib.request
 
-GITEA = "https://gitea.zuujis.com"
-SSH = "git@gitea.zuujis.com:zuujis-craft"
-API = f"{GITEA}/api/v1/repos/zuujis-craft/craft-web-overrides"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prepare  # noqa: E402
+
+REPO = "Zuujis/craft-web-overrides"
+GITHUB = "https://github.com"
+API = f"https://api.github.com/repos/{REPO}"
+MANAGER = "/Applications/VPS Manager.app/Contents/MacOS/VPS Manager"
 UPSTREAM = "https://github.com/storytold"
 HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".local/share/craft-autofix")
@@ -30,9 +36,11 @@ LABEL = "com.zuujis.craft-autofix"
 PLIST = os.path.join(HOME, "Library/LaunchAgents", LABEL + ".plist")
 MODEL = "sonnet"
 ROUNDS = 3
+TRIES = 3
+RETRY_HOURS = 5
 MIN_DISK_GB = 25
 APP = re.compile(r"[a-z]+")
-BRANCH = re.compile(r"zuujis-craft/([a-z-]+):([A-Za-z0-9._/-]+)")
+LIBRARY = re.compile(r"zuujis-craft/([a-z-]+):([A-Za-z0-9._/-]+)")
 FORK_URL = re.compile(r"github\.com/zuujis-craft/([A-Za-z0-9_.-]+?)(?:\.git)?(?=[\"?#/\s]|$)", re.M)
 # Files that run code at build time: never edited unless the patch itself does.
 SENSITIVE = re.compile(r"(^|/)(build\.rs|rust-toolchain(\.toml)?|\.cargo/.*|packaging/.*|\.git.*)$")
@@ -68,7 +76,8 @@ class Repo:
             os.makedirs(os.path.dirname(base), exist_ok=True)
             run(["git", "clone", "-q", "--no-checkout", f"--separate-git-dir={self.git_dir}", url, self.work])
         self("remote", "set-url", "origin", url)  # where it is fetched from can change
-        for key, value in (("user.name", "zuujiscom"), ("user.email", "zuujis@gmail.com"), ("core.hooksPath", "/dev/null")):
+        for key, value in (("user.name", "Bricru"), ("user.email", "86722911+Bricru@users.noreply.github.com"),
+                           ("core.hooksPath", "/dev/null"), ("credential.https://github.com.helper", f'!"{MANAGER}" --cli gh --stdin auth git-credential')):
             self("config", key, value)
         with open(os.path.join(self.git_dir, "info/exclude"), "w") as f:
             f.write(".autofix/\n")
@@ -80,8 +89,6 @@ class Repo:
         return self(*args).stdout.strip()
 
     def reset(self, ref):
-        self("cherry-pick", "--abort", check=False)
-        self("merge", "--abort", check=False)
         self("checkout", "-q", "-f", "--detach", ref)
         self("clean", "-qfdx")
 
@@ -148,17 +155,13 @@ def guarded(repo, prompt, allowed):
         raise GiveUp(f"refused: Claude changed files outside the patch: {', '.join(extra[:5])}")
 
 
-def resolve(repo, what, allowed):
-    """Resolves the conflicts of a stopped cherry-pick or merge."""
-    conflicted = set(repo.out("diff", "--name-only", "--diff-filter=U").splitlines())
-    if not conflicted:
+def resolve(repo, what, change, allowed):
+    """Resolves the conflicts `git apply --3way` left; `change` is the patch being applied."""
+    if not repo.out("diff", "--name-only", "--diff-filter=U"):
         raise GiveUp(f"{what}: git stopped without a conflict to resolve")
-    if "Cargo.lock" in conflicted:
-        # Keep the release's lock; cargo adds what the patch needs.
-        repo("checkout", "--ours", "--", "Cargo.lock")
-        conflicted.discard("Cargo.lock")
+    conflicted = set(prepare.resolve_manifests(repo, repo.work))
     if conflicted:
-        os.makedirs(os.path.join(repo.work, ".autofix"), exist_ok=True)
+        save_change(repo, change)
         guarded(repo, f"Resolve the git conflict markers in: {', '.join(sorted(conflicted))}.\n"
                       f"{what}\nThe change being applied is in .autofix/change.diff.\n"
                       "Leave no conflict markers.", allowed | conflicted)
@@ -169,10 +172,24 @@ def resolve(repo, what, allowed):
     repo("add", "-A")
 
 
-def save_diff(repo, commit):
+def save_change(repo, text):
     os.makedirs(os.path.join(repo.work, ".autofix"), exist_ok=True)
     with open(os.path.join(repo.work, ".autofix/change.diff"), "w") as f:
-        f.write(repo.out("show", "--stat", "-p", commit, "--", ".", ":!Cargo.lock"))
+        f.write(text)
+
+
+def apply(repo, path, what, allowed):
+    """Applies one patch file and commits it."""
+    allowed |= {row.split("\t")[2] for row in repo.out("apply", "--numstat", path).splitlines()}
+    if repo("apply", "--3way", "--index", path, check=False).returncode != 0:
+        resolve(repo, what, open(path).read(), allowed)
+    if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
+        repo("commit", "-qm", f"Override: {os.path.basename(path)}")
+
+
+def as_patch(repo, base):
+    """Everything since `base` as one patch file that a later three-way merge can use."""
+    return repo("diff", "--full-index", "--binary", base, "HEAD").stdout
 
 
 def latest_release(app):
@@ -185,102 +202,79 @@ def latest_release(app):
     return tag
 
 
-def cherry_pick(repo, commit, what, allowed):
-    r = repo("cherry-pick", "-x", commit, check=False)
-    if r.returncode == 0:
-        return
-    save_diff(repo, commit)
-    resolve(repo, what, allowed)
-    repo("-c", "core.editor=true", "cherry-pick", "--continue")
-
-
-def mirror(name):
-    """A local copy of a zuujis-craft repository, fetched with this Mac's SSH key."""
-    path = os.path.join(STATE, "mirror", name + ".git")
-    if os.path.isdir(path):
-        run(["git", f"--git-dir={path}", "fetch", "-q", "--prune", "origin"])
-    else:
-        run(["git", "clone", "-q", "--mirror", f"{SSH}/{name}.git", path])
-    return path
-
-
-def fork_config(work, libs_merged):
-    """Git settings that point cargo at local copies of the zuujis-craft repositories the app uses: they are
-    private, and the sandbox holds no key."""
+def fork_config(work, libs):
+    """Git settings that point cargo at the library overrides prepare.build_libs made in `libs`: the addresses the
+    apps name don't exist on GitHub."""
     files = [os.path.join(work, n) for n in ("Cargo.toml", "Cargo.lock")]
     text = "".join(open(f).read() for f in files if os.path.exists(f))
-    local = {name: mirror(name) for name in sorted(set(FORK_URL.findall(text))) if name not in libs_merged}
-    # A merged library branch isn't pushed yet, so cargo takes it from the local copy.
-    for fork, (lib_repo, branch, _) in libs_merged.items():
-        lib_repo("branch", "-f", branch, "autofix")
-        local[fork] = lib_repo.git_dir
-    pairs = [(f"url.file://{path}.insteadOf", f"https://github.com/zuujis-craft/{name}{suffix}")
-             for name, path in local.items() for suffix in ("", ".git")]
+    missing = [name for name in set(FORK_URL.findall(text)) if not os.path.isdir(os.path.join(libs, name))]
+    if missing:
+        raise GiveUp(f"no library override for {', '.join(sorted(missing))}")
+    pairs = [(f"url.file://{os.path.join(libs, name)}.insteadOf", f"https://github.com/zuujis-craft/{name}{suffix}")
+             for name in sorted(os.listdir(libs)) for suffix in ("", ".git")]
     env = {"GIT_CONFIG_COUNT": str(len(pairs))}
     for i, (key, value) in enumerate(pairs):
         env.update({f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value})
     return env
 
 
-def port(app, tag, patches):
-    """A checkout of `tag` with the patches' commits; returns it, and the files they touch."""
+def port(app, tag, patches, root):
+    """A checkout of `tag` with the patches applied; returns it, and the files they touch."""
     repo = Repo(os.path.join(STATE, "src", app), f"{UPSTREAM}/{app}.git")
     repo.reset("HEAD")
     repo("fetch", "-q", "--tags", "origin", "main")
     repo.reset(tag)
     allowed = {"Cargo.toml", "Cargo.lock"}
     for patch in patches:
-        fork, branch = BRANCH.fullmatch(patch["branch"]).groups()
-        head = repo.fetch(f"{SSH}/{fork}.git", branch)
-        # Ours only: nothing that upstream's main or any of its releases has.
-        commits = repo.out("rev-list", "--reverse", "--no-merges", head, "--not", "origin/main", "--tags").split()
-        present = set()
-        if commits:
-            present = {line[2:] for line in repo.out("cherry", "HEAD", commits[-1], f"{commits[0]}~1").splitlines()
-                       if line.startswith("- ")}
-        todo = [c for c in commits if c not in present and not repo.contains(c, tag)]
-        for c in todo:
-            allowed |= set(repo.out("show", "--name-only", "--format=", c).split())
-        for c in todo:
-            cherry_pick(repo, c, f"A patch ({patch.get('why', '')[:600]}) is being ported to {app} {tag}.", allowed)
+        apply(repo, patch_path(root, patch["patch"]),
+              f"A patch ({patch.get('why', '')[:600]}) is being ported to {app} {tag}.", allowed)
     return repo, allowed
 
 
-def update_libs(repo, libs, tag):
-    """A library override that replaces a crate upstream pins by revision must contain that revision."""
-    merged = {}
+def patch_path(root, name):
+    path = os.path.realpath(os.path.join(root, name))
+    if not path.startswith(os.path.join(os.path.realpath(root), "patches") + os.sep) or not os.path.isfile(path):
+        raise GiveUp(f"{name}: not a file under patches/")
+    return path
+
+
+def update_libs(repo, libs, tag, root):
+    """A library override that replaces a crate upstream pins by revision must contain that revision: its patch is
+    moved onto it. Changes `libs`, and returns the new patch files as {name: text}."""
+    changed = {}
     manifest = open(os.path.join(repo.work, "Cargo.toml")).read()
-    for lib in libs.values():
-        fork, branch = BRANCH.fullmatch(lib["branch"]).groups()
+    tag_manifest = repo.out("show", f"{tag}:Cargo.toml")
+    for name, lib in libs.items():
+        fork, branch = LIBRARY.fullmatch(lib["branch"]).groups()
         used = re.findall(rf'^([\w-]+) *=.*zuujis-craft/{fork}"[^\n]*branch = "{re.escape(branch)}"', manifest, re.M)
-        tag_manifest = repo.out("show", f"{tag}:Cargo.toml")
-        revs = {rev for name in used for rev in
-                re.findall(rf'^{name} *=.*storytold/{fork}[^\n]*rev = "([0-9a-f]{{40}})"', tag_manifest, re.M)}
+        revs = {rev for crate in used for rev in
+                re.findall(rf'^{crate} *=.*storytold/{fork}[^\n]*rev = "([0-9a-f]{{40}})"', tag_manifest, re.M)}
         if not revs:
             continue
-        lib_repo = Repo(os.path.join(STATE, "lib", f"{fork}-{branch.replace('/', '-')}"), f"{SSH}/{fork}.git")
+        lib_repo = Repo(os.path.join(STATE, "lib", f"upstream-{fork}"), f"{UPSTREAM}/{fork}.git")
         lib_repo.reset("HEAD")
-        head = lib_repo.fetch("origin", branch)
-        lib_repo.reset(head)
-        for rev in sorted(revs):
-            lib_repo.fetch(f"{UPSTREAM}/{fork}.git", rev)
-            if lib_repo.contains(rev, "HEAD"):
-                continue
-            r = lib_repo("merge", "--no-edit", "-m", f"Merge {fork} {rev[:10]}, keeping our change", rev, check=False)
-            if r.returncode != 0:
-                save_diff(lib_repo, head)
-                resolve(lib_repo, f"Our one change to {fork} ({lib.get('why', '')[:600]}) is being merged with upstream.",
-                        set())
-                lib_repo("-c", "core.editor=true", "commit", "--no-edit")
-        if lib_repo.out("rev-parse", "HEAD") != head:
-            lib_repo("branch", "-f", "autofix", "HEAD")
-            merged[fork] = (lib_repo, branch, used)
-    return merged
+        lib_repo("fetch", "-q", "origin", "main")
+        for commit in sorted(revs | {lib["base"]}):
+            lib_repo.fetch("origin", commit)
+        missing = {rev for rev in revs if not lib_repo.contains(rev, lib["base"])}
+        if not missing:
+            continue
+        # The newest revision the app pins.
+        newest = [rev for rev in missing if all(lib_repo.contains(other, rev) for other in revs)]
+        if not newest:
+            raise GiveUp(f"{tag} pins unrelated {fork} commits")
+        lib_repo.reset(newest[0])
+        apply(lib_repo, patch_path(root, lib["patch"]),
+              f"Our one change to {fork} ({lib.get('why', '')[:600]}) is being moved to a newer {fork}.", set())
+        lib["base"] = newest[0]
+        changed[lib["patch"]] = as_patch(lib_repo, newest[0])
+        log(f"library override {name} moved to {newest[0][:10]}")
+    return changed
 
 
-def verify(app, repo, allowed, libs_merged):
+def verify(app, repo, allowed, libs, crates):
     """Fetch, then build for the web and test the crates the patch touches, offline; Claude fixes errors."""
-    extra = fork_config(repo.work, libs_merged)
+    extra = fork_config(repo.work, libs)
     packages = set()
     for name in allowed:
         parts = name.split("/")
@@ -298,9 +292,9 @@ def verify(app, repo, allowed, libs_merged):
     if packages:
         steps.append(["cargo", "test", "--offline", *[a for p in sorted(packages) for a in ("-p", p)]])
     for attempt in range(ROUNDS + 1):
-        for _, _, names in libs_merged.values():
-            for name in names:
-                sandbox(repo.work, ["cargo", "update", "-p", name], network=True, extra_env=extra)
+        for name in crates:
+            # Not in the lock yet: cargo metadata adds it.
+            sandbox(repo.work, ["cargo", "update", "-p", name], network=True, extra_env=extra)
         failed = None
         fetched = sandbox(repo.work, ["cargo", "metadata", "--format-version", "1"], network=True, extra_env=extra)
         if fetched.returncode != 0:
@@ -328,91 +322,129 @@ def verify(app, repo, allowed, libs_merged):
             repo("commit", "-qm", f"Web patch: fit {app}'s new release")
 
 
-def signature(app, tag, patches, libs):
-    heads = []
-    for item in [*patches, *libs.values()]:
-        fork, branch = BRANCH.fullmatch(item["branch"]).groups()
-        heads.append(run(["git", "ls-remote", f"{SSH}/{fork}.git", f"refs/heads/{branch}"]).stdout[:40])
-    return hashlib.sha256(json.dumps([app, tag, heads]).encode()).hexdigest()[:10]
+def signature(app, tag, patches, libs, root):
+    digests = [hashlib.sha256(open(patch_path(root, item["patch"]), "rb").read()).hexdigest()
+               for item in [*patches, *libs.values()]]
+    bases = [lib["base"] for lib in libs.values()]
+    return hashlib.sha256(json.dumps([app, tag, digests, bases]).encode()).hexdigest()[:10]
 
 
-def fix(app, meta, overrides, tried, dry_run):
-    if not APP.fullmatch(app) or app not in overrides["apps"]:
-        return
-    patches = overrides["apps"][app]["patches"]
-    libs = overrides.get("libs", {})
-    if not all("branch" in p and BRANCH.fullmatch(p["branch"]) for p in patches):
-        raise GiveUp("only patches that are our own branches can be ported")
-    tag = latest_release(app)
-    sig = signature(app, tag, patches, libs)
-    if sig in tried and not dry_run:
-        log(app, "already tried these inputs:", tried[sig])
-        return
-    if not dry_run:
-        tried[sig] = "started"
-        save_tried(tried)
-    if already_ported(app, tag, patches, tried):
-        return
-    repo, allowed = port(app, tag, patches)
-    if repo.out("rev-parse", "HEAD") == repo.out("rev-parse", f"{tag}^{{commit}}"):
-        raise GiveUp(f"{app} {tag} already has the patch: drop it from overrides.json")
-    libs_merged = update_libs(repo, libs, tag)
-    os.makedirs(os.path.join(repo.work, ".autofix"), exist_ok=True)
-    with open(os.path.join(repo.work, ".autofix/change.diff"), "w") as f:
-        f.write(repo.out("diff", tag, "HEAD", "--", ".", ":!Cargo.lock"))
-    verify(app, repo, allowed, libs_merged)
-    repo("add", "-u")
-    if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
-        repo("commit", "-qm", f"Web patch: lock file for {tag}")
-    branch = f"fix/web-autofix-{tag.lstrip('v')}-{sig[:6]}"
-    if dry_run:
-        notify(f"{app} {tag}: ported and verified (dry run, nothing pushed). Branch would be {branch}.")
-        return
-    for fork, (lib_repo, lib_branch, _) in libs_merged.items():
-        lib_repo("push", "-q", f"{SSH}/{fork}.git", f"autofix:refs/heads/{lib_branch}")
-    repo("push", "-q", f"{SSH}/{app}.git", f"HEAD:refs/heads/{branch}")
-    publish(meta, app, f"zuujis-craft/{app}:{branch}", [p["branch"] for p in patches], tag)
-    tried[sig] = f"published {branch}"
-    tried[f"published:{app}:{tag}"] = time.time()
-    save_tried(tried)
-    notify(f"{app} {tag}: patch ported automatically and pushed ({branch}). The build has started.")
-
-
-def already_ported(app, tag, patches, tried):
-    """True when the patch branches are already on this release: there is nothing to port, so either the
-    build hasn't finished yet or it fails for a reason porting won't fix."""
-    repo = Repo(os.path.join(STATE, "src", app), f"{UPSTREAM}/{app}.git")
-    repo("fetch", "-q", "--tags", "origin", "main")
-    for patch in patches:
-        fork, branch = BRANCH.fullmatch(patch["branch"]).groups()
-        if not repo.contains(tag, repo.fetch(f"{SSH}/{fork}.git", branch)):
-            return False
-    published = tried.get(f"published:{app}:{tag}", 0)
-    if time.time() - published > 4 * 3600 and f"stuck:{app}:{tag}" not in tried:
+def build_again(app, tag, tried):
+    """The patch is on this release already and the app is still marked failed. True once, 4 hours after the push: a
+    build can fail for reasons of its own (a lost download, a runner that stopped). After that it needs a person."""
+    published = tried[f"published:{app}:{tag}"]
+    if time.time() - published["at"] < 4 * 3600 or published["builds"] > 2:
+        return False
+    published["at"] = time.time()
+    published["builds"] += 1
+    if published["builds"] > 2:
         notify(f"{app}: needs a person. The patch is already on {tag} and the build still fails.")
-        tried[f"stuck:{app}:{tag}"] = "reported"
-        save_tried(tried)
+    save_tried(tried)
+    return published["builds"] == 2
+
+
+def may_try(app, tag, sig, tried):
+    """False when these inputs were tried too often or too recently."""
+    last = tried.get(sig, {"tries": 0, "at": 0})
+    if time.time() - last["at"] < RETRY_HOURS * 3600:
+        return False
+    if last["tries"] >= TRIES:
+        if not last.get("reported"):
+            notify(f"{app}: needs a person. {last.get('error') or 'Every try was cut short.'} Log: ~/.local/share/craft-autofix/log")
+            last["reported"] = True
+            save_tried(tried)
+        return False
+    tried[sig] = {"tries": last["tries"] + 1, "at": time.time()}
+    save_tried(tried)
     return True
 
 
-def publish(meta, app, new, old, tag):
-    """Point the app's patches at the ported branch."""
-    meta.reset(meta.fetch("origin", "main"))
-    path = os.path.join(meta.work, "overrides.json")
-    text = open(path).read()
-    data = json.loads(text)
-    patches = data["apps"][app]["patches"]
-    if [p["branch"] for p in patches] != old:
-        raise GiveUp("overrides.json changed meanwhile; left as it is")
-    for name in old:
-        if text.count(f'"{name}"') != 1:
-            raise GiveUp(f"{name} isn't named exactly once in overrides.json")
-    why = " ".join(p.get("why", "") for p in patches)
-    data["apps"][app]["patches"] = [{"branch": new, "why": why}]
-    with open(path, "w") as f:
-        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    meta("commit", "-qam", f"{app}: web patch ported to {tag} (autofix)")
-    meta("push", "-q", f"{SSH}/craft-web-overrides.git", "HEAD:refs/heads/main")
+def fix(app, meta, head, overrides, tried, dry_run):
+    """Ports the app's patches to its newest release and pushes them. True when a build should be started."""
+    if not APP.fullmatch(app) or app not in overrides["apps"]:
+        return False
+    patches = overrides["apps"][app]["patches"]
+    libs = overrides.get("libs", {})
+    if not all("patch" in p for p in patches):
+        raise GiveUp("only patches that are files in this repository can be ported")
+    if not all(LIBRARY.fullmatch(lib["branch"]) for lib in libs.values()):
+        raise GiveUp("overrides.json names a library in an unexpected way")
+    tag = latest_release(app)
+    sig = signature(app, tag, patches, libs, meta.work)
+    if not dry_run and f"published:{app}:{tag}" in tried:
+        return build_again(app, tag, tried)
+    if not dry_run and not may_try(app, tag, sig, tried):
+        return False
+    try:
+        port_and_publish(app, tag, sig, meta, head, overrides, dry_run)
+    except (GiveUp, SystemExit, OSError, subprocess.TimeoutExpired) as e:
+        log(app, tag, str(e))
+        if dry_run:
+            raise
+        tried[sig]["error"] = str(e).splitlines()[0][:150]
+        save_tried(tried)
+        return False
+    if dry_run:
+        return False
+    tried[f"published:{app}:{tag}"] = {"at": time.time(), "builds": 1}
+    save_tried(tried)
+    return True
+
+
+def port_and_publish(app, tag, sig, meta, head, overrides, dry_run):
+    patches = overrides["apps"][app]["patches"]
+    libs = overrides.get("libs", {})
+    repo, allowed = port(app, tag, patches, meta.work)
+    if repo.out("rev-parse", "HEAD") == repo.out("rev-parse", f"{tag}^{{commit}}"):
+        raise GiveUp(f"{app} {tag} already has the patch: drop it from overrides.json")
+    files = update_libs(repo, libs, tag, meta.work)
+    for name, text in files.items():
+        with open(patch_path(meta.work, name), "w") as f:
+            f.write(text)
+    built = os.path.join(STATE, "libs-built")
+    shutil.rmtree(built, ignore_errors=True)
+    prepare.ROOT = os.path.realpath(meta.work)
+    prepare.build_libs(libs, built)
+    crates = {c for lib in libs.values() for c in prepare.manifest_uses(repo.work, *lib["branch"].split(":"))}
+    save_change(repo, repo.out("diff", tag, "HEAD", "--", ".", ":!Cargo.lock"))
+    verify(app, repo, allowed, os.path.join(built, "libs"), sorted(crates))
+    repo("add", "-u")
+    if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
+        repo("commit", "-qm", f"Web patch: lock file for {tag}")
+    files[patches[0]["patch"]] = as_patch(repo, tag)
+    if len(patches) > 1:
+        # One file from now on.
+        why = " ".join(p.get("why", "") for p in patches)
+        overrides["apps"][app]["patches"] = [{"patch": patches[0]["patch"], "why": why}]
+    if dry_run:
+        out = os.path.join(STATE, "dry-run")
+        shutil.rmtree(out, ignore_errors=True)
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
+            with open(os.path.join(out, name), "w") as f:
+                f.write(text)
+        log(f"{app} {tag}: ported and verified; nothing pushed. The new files are in {out}")
+        return
+    publish(meta, head, app, tag, overrides, files)
+
+
+def publish(meta, head, app, tag, overrides, files):
+    """Pushes the new patch files, if nobody changed the patches since `head`."""
+    now = meta.fetch("origin", "main")
+    meta.reset(now)
+    if meta("diff", "--quiet", head, now, "--", "overrides.json", "patches", check=False).returncode != 0:
+        raise GiveUp("the patches changed on GitHub meanwhile; left as they are")
+    for name, text in files.items():
+        with open(patch_path(meta.work, name), "w") as f:
+            f.write(text)
+    with open(os.path.join(meta.work, "overrides.json"), "w") as f:
+        f.write(json.dumps(overrides, indent=2, ensure_ascii=False) + "\n")
+    meta("add", "--", "overrides.json", *files)
+    if meta("diff", "--cached", "--quiet", check=False).returncode == 0:
+        log(f"{app} {tag}: the patch is already right")
+        return
+    meta("commit", "-qm", f"{app}: patch ported to {tag} (autofix)")
+    meta("push", "-q", "origin", "HEAD:refs/heads/main")
 
 
 def save_tried(tried):
@@ -422,17 +454,19 @@ def save_tried(tried):
 
 def red_without_failed_app(tried, dry_run):
     """A run can fail without any app failing (disk, network, publishing): say so once."""
-    with urllib.request.urlopen(f"{API}/actions/tasks?limit=10", timeout=60) as r:
-        jobs = [j for j in json.load(r).get("workflow_runs", []) if j["status"] in ("success", "failure")]
-    if not jobs:
+    with urllib.request.urlopen(f"{API}/actions/workflows/build.yml/runs?status=completed&per_page=1", timeout=60) as r:
+        runs = json.load(r).get("workflow_runs", [])
+    if not runs or runs[0]["conclusion"] != "failure" or f"run-{runs[0]['id']}" in tried:
         return
-    newest = max(j["run_number"] for j in jobs)
-    bad = [j for j in jobs if j["run_number"] == newest and j["status"] == "failure"]
-    if bad and f"run-{newest}" not in tried:
-        notify(f"Build run {newest} failed and no app is marked failed. See {bad[0]['url']}")
-        if not dry_run:
-            tried[f"run-{newest}"] = "reported"
-            save_tried(tried)
+    notify(f"A build run failed and no app is marked failed. See {runs[0]['html_url']}")
+    if not dry_run:
+        tried[f"run-{runs[0]['id']}"] = "reported"
+        save_tried(tried)
+
+
+def start_build(apps):
+    run([MANAGER, "--cli", "gh", "workflow", "run", "build.yml", "-R", REPO, "-f", f"apps={' '.join(apps)}"])
+    log(f"building on GitHub: {', '.join(apps)}")
 
 
 def cmd_run(a):
@@ -444,7 +478,7 @@ def cmd_run(a):
         return
     tried_path = os.path.join(STATE, "tried.json")
     tried = json.load(open(tried_path)) if os.path.exists(tried_path) else {}
-    meta = Repo(os.path.join(STATE, "overrides"), f"{GITEA}/zuujis-craft/craft-web-overrides.git")
+    meta = Repo(os.path.join(STATE, "github-overrides"), f"{GITHUB}/{REPO}.git")
     meta.reset("HEAD")
     head = meta.fetch("origin", "main")
     ref = a.ref or head
@@ -454,26 +488,35 @@ def cmd_run(a):
     if not failed:
         red_without_failed_app(tried, a.dry_run)
         return
+    ported = []
     for app in failed:
         if shutil.disk_usage(STATE).free < MIN_DISK_GB * 1e9:
             notify(f"Not enough free disk to fix {app}")
-            return
+            break
+        meta.reset(ref)
         try:
-            fix(app, meta, overrides, tried, a.dry_run)
-        except (GiveUp, OSError, subprocess.TimeoutExpired) as e:
-            notify(f"{app}: needs a person. {str(e).splitlines()[0]} Log: ~/.local/share/craft-autofix/log")
-            log(str(e))
+            if fix(app, meta, ref, json.loads(json.dumps(overrides)), tried, a.dry_run):
+                ported.append(app)
+                # The next app starts from what was just pushed.
+                ref = meta.fetch("origin", "main")
+                overrides = json.loads(meta.out("show", f"{ref}:overrides.json"))
+        except (GiveUp, OSError) as e:
+            log(app, str(e))
         finally:
             shutil.rmtree(os.path.join(STATE, "target"), ignore_errors=True)
+            shutil.rmtree(os.path.join(STATE, "libs-built"), ignore_errors=True)
+    if ported:
+        start_build(ported)
 
 
 def cmd_install(_):
     os.makedirs(STATE, exist_ok=True)
     script = os.path.join(STATE, "autofix.py")
-    shutil.copyfile(os.path.abspath(__file__), script)
+    for name in ("autofix.py", "prepare.py"):
+        shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(STATE, name))
     with open(PLIST, "wb") as f:
         plistlib.dump({"Label": LABEL, "ProgramArguments": [sys.executable, "-I", script, "run"],
-                       "StartInterval": 1800, "RunAtLoad": True, "ProcessType": "Background",
+                       "StartInterval": 3 * 3600, "RunAtLoad": True, "ProcessType": "Background",
                        "StandardOutPath": os.path.join(STATE, "log"), "StandardErrorPath": os.path.join(STATE, "log"),
                        "EnvironmentVariables": {"PATH": f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}}, f)
     run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
