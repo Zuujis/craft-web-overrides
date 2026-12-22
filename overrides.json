@@ -20,7 +20,11 @@
       "patches": [
         {
           "patch": "patches/effectcraft.patch",
-          "why": "Safari's WebGPU refuses fxn_median_huang (its 2048-entry histogram is over WebKit's 8192-byte limit on a function's variables), and since every kernel shares one module the whole GPU compositor goes; the histogram now packs 16-bit counts. Also: a second tab restored the first tab's live project and overwrote its session snapshot (one slot per site); only the first tab keeps the session now, and the second says so"
+          "why": "Safari's WebGPU refuses fxn_median_huang (its 2048-entry histogram is over WebKit's 8192-byte limit on a function's variables), and since every kernel shares one module the whole GPU compositor goes; the histogram now packs 16-bit counts. Also: a second tab restored the first tab's live project and overwrote its session snapshot (one slot per site); only the first tab keeps the session now, and the second says so",
+          "checks": [
+            "shaders_fit_safari",
+            "second_tab"
+          ]
         }
       ]
     },
@@ -28,11 +32,18 @@
       "patches": [
         {
           "rules": "rules/photocraft.toml",
-          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
+          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override.",
+          "checks": [
+            "survives_refresh",
+            "survives_crash"
+          ]
         },
         {
           "rules": "rules/photocraft-snippets.toml",
-          "why": "The v0.24.6 package left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
+          "why": "The v0.24.6 package left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118).",
+          "checks": [
+            "starts"
+          ]
         }
       ]
     },
@@ -40,7 +51,10 @@
       "patches": [
         {
           "rules": "rules/filmcraft.toml",
-          "why": "Safari writes the whole wasm heap to OPFS when given a view into it, so crash-recovery snapshots and meta were 15 MB of garbage and nothing was recovered; the bytes are copied first"
+          "why": "Safari writes the whole wasm heap to OPFS when given a view into it, so crash-recovery snapshots and meta were 15 MB of garbage and nothing was recovered; the bytes are copied first",
+          "checks": [
+            "safari_survives_refresh"
+          ]
         }
       ]
     },
@@ -48,7 +62,15 @@
       "patches": [
         {
           "patch": "patches/vectorcraft.patch",
-          "why": "A crashed tab's recovery copies were only offered after three save intervals (its heartbeat still counted though its Web Lock was gone), copies lived in local storage (about 5 MB shared by every app on the site), and leaving with unsaved changes didn't ask; now offered at once, kept in IndexedDB, and leaving asks first"
+          "why": "A crashed tab's recovery copies were only offered after three save intervals (its heartbeat still counted though its Web Lock was gone), copies lived in local storage (about 5 MB shared by every app on the site), and leaving with unsaved changes didn't ask; now offered at once, kept in IndexedDB, and leaving asks first",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "second_tab",
+            "forgotten_after_save",
+            "keeps_older_copies"
+          ]
         }
       ]
     },
@@ -56,7 +78,15 @@
       "patches": [
         {
           "rules": "rules/wordcraft.toml",
-          "why": "The web build had no crash recovery: edits were lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and reopened after a reload or crash"
+          "why": "The web build had no crash recovery: edits were lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and reopened after a reload or crash",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save"
+          ]
         }
       ]
     },
@@ -64,7 +94,15 @@
       "patches": [
         {
           "rules": "rules/deckcraft.toml",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save"
+          ]
         }
       ]
     },
@@ -72,7 +110,13 @@
       "patches": [
         {
           "rules": "rules/designcraft.toml",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "forgotten_after_save"
+          ]
         }
       ]
     },
@@ -80,7 +124,16 @@
       "patches": [
         {
           "patch": "patches/cadcraft.patch",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved drawings are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash in Drawing Recovery; a restored profile no longer makes the new empty drawing look unsaved. It also refused DWG files: DWG and DWT drawings now open and save (storytold/cadcraft#2512, the decoder from the craft-libs web-dwg override), and Save writes an opened drawing back under its own name and format"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved drawings are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash in Drawing Recovery; a restored profile no longer makes the new empty drawing look unsaved. It also refused DWG files: DWG and DWT drawings now open and save (storytold/cadcraft#2512, the decoder from the craft-libs web-dwg override), and Save writes an opened drawing back under its own name and format",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save",
+            "opens_dwg"
+          ]
         }
       ]
     },
@@ -88,7 +141,15 @@
       "patches": [
         {
           "rules": "rules/gridcraft.toml",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved workbooks are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved workbooks are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save"
+          ]
         }
       ]
     },
@@ -96,7 +157,15 @@
       "patches": [
         {
           "patch": "patches/pdfcraft.patch",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash; the recovery dialog no longer panics (it used std::time on wasm)"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash; the recovery dialog no longer panics (it used std::time on wasm)",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save"
+          ]
         }
       ]
     },
@@ -104,7 +173,15 @@
       "patches": [
         {
           "rules": "rules/soundcraft.toml",
-          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved sessions are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
+          "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved sessions are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash",
+          "checks": [
+            "asks_before_leaving",
+            "survives_refresh",
+            "survives_crash",
+            "saves_when_hidden",
+            "second_tab",
+            "forgotten_after_save"
+          ]
         }
       ]
     }

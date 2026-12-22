@@ -31,6 +31,20 @@ let mut startup = Some(crate::recovery::open().await);
 
 [[edit]]
 file = "apps/wordcraft-web/src/**/*.rs"
+before = 'let result = eframe::WebRunner::new()'
+insert = '''
+// Reaches the app when the tab is hidden and no more frames are drawn.
+let runner = eframe::WebRunner::new();
+let hidden_runner = runner.clone();
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+replace = 'let result = eframe::WebRunner::new()'
+with = 'let result = runner'
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
 before = 'if !sample { app.start_screen();'
 insert = '''
 let mut adopted = None;
@@ -65,7 +79,12 @@ if let Some(m) = recovered_message {
 for w in warnings {
     log::warn!("crash recovery: {w}");
 }
-let recovery = crate::recovery::WebRecovery::new(store, adopted);
+let recovery = crate::recovery::WebRecovery::new(store, adopted, move || {
+    if let Some(mut shell) = hidden_runner.app_mut::<WebShell>() {
+        let shell = &mut *shell;
+        shell.recovery.hide(&shell.app);
+    }
+});
 '''
 
 [[edit]]
@@ -83,3 +102,14 @@ file = "apps/wordcraft-web/src/**/*.rs"
 in = ['impl eframe::App for WebShell', 'fn logic']
 at = 'end'
 insert = 'self.recovery.tick(&self.app, ctx);'
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell']
+at = 'start'
+insert = '''
+/// Lets the hidden-tab hook reach the app through eframe's runner.
+fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+    Some(self)
+}
+'''

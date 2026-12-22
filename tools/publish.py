@@ -6,7 +6,9 @@
 
 When TESTS_DIR is set, a built app is published only if <TESTS_DIR>/tests-<app>/tests.json (tools/test_patch.py) says
 that its tests passed. When START_DIR is set, it is published only if <START_DIR>/start-<app>/start.json
-(tools/start_check.py) says that this very zip starts and runs in a browser.
+(tools/start_check.py) says that this very zip starts and runs in a browser. When CHANGES_DIR is set, it is published only
+if <CHANGES_DIR>/changes-<app>/changes.json (tools/change_check.py) says that this very zip passed every check that
+overrides.json names for the app's fixes.
 
 For an app built in this run: a release `<app>-<version>-z<id>` with the zip, and its manifest entry.
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
@@ -192,6 +194,26 @@ def start_problem(app, ident, zip_path):
     return f"start check: {START_PROBLEMS.get(str(start.get('problem')), 'it does not work')}"
 
 
+def change_problem(app, ident, zip_path, patches):
+    """Why the checks of our fixes keep the app from being published; None when the build passed every one of them. Only
+    names from overrides.json are repeated."""
+    if "CHANGES_DIR" not in os.environ:
+        return None
+    path = os.path.join(app_dir(os.environ["CHANGES_DIR"], app, "changes"), "changes.json")
+    if not os.path.exists(path):
+        return "the checks of our fixes did not finish (see the run log)"
+    with open(path) as f:
+        changes = json.load(f)
+    if changes.get("app") != app or changes.get("id") != ident or changes.get("sha256") != sha256(zip_path):
+        return "the checks of our fixes were of another build"
+    if not all(patch.get("checks") for patch in patches):
+        return "a fix in overrides.json has no checks"
+    passed = changes.get("passed")
+    names = dict.fromkeys(name for patch in patches for name in patch["checks"])
+    missing = [name for name in names if not isinstance(passed, list) or name not in passed]
+    return f"our fixes don't work: {', '.join(missing)}" if missing else None
+
+
 def old_status():
     """The (app, result) rows of the STATUS.md the last run wrote."""
     path = os.path.join(ROOT, "STATUS.md")
@@ -277,7 +299,8 @@ def main():
         if len(zips) != 1:
             status.append(failed(app, f"build gave {len(zips)} zips", manifest))
             continue
-        problem = test_problem(app, r["id"]) or start_problem(app, r["id"], zips[0])
+        problem = test_problem(app, r["id"]) or start_problem(app, r["id"], zips[0]) \
+            or change_problem(app, r["id"], zips[0], overrides[app]["patches"])
         if problem:
             status.append(failed(app, problem, manifest))
             continue

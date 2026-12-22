@@ -8,7 +8,7 @@
 //! document, the others stay stored. A copy goes when its document is saved, or replaced by
 //! another one.
 
-use craft_web_recovery::{Opened, Recovered, Snapshot, Store};
+use craft_web_recovery::{HiddenHook, Opened, Recovered, Snapshot, Store};
 use wordcraft_ui_egui::WordApp;
 
 /// The least time between two copies of a document being typed in (seconds): encoding runs on the
@@ -60,14 +60,38 @@ pub struct WebRecovery {
     queued: Option<u64>,
     committed: Option<u64>,
     last: f64,
+    _hidden: Option<HiddenHook>,
 }
 
 impl WebRecovery {
-    pub fn new(store: Store, adopted: Option<(u64, String)>) -> Self {
-        Self { store, current: adopted, queued: None, committed: None, last: f64::NEG_INFINITY }
+    /// `hidden` runs when the tab is hidden, where eframe draws no more frames: it calls [`Self::hide`].
+    pub fn new(store: Store, adopted: Option<(u64, String)>, hidden: impl FnMut() + 'static) -> Self {
+        let hidden = HiddenHook::new(hidden).map_err(|e| log::warn!("recovery: no hidden-tab hook: {e}")).ok();
+        Self { store, current: adopted, queued: None, committed: None, last: f64::NEG_INFINITY, _hidden: hidden }
+    }
+
+    /// The tab was hidden, and the browser may end it at any time: keep the latest edits now.
+    pub fn hide(&mut self, app: &WordApp) {
+        if self.pending(app) {
+            self.write(app);
+        }
     }
 
     pub fn tick(&mut self, app: &WordApp, ctx: &egui::Context) {
+        if !self.pending(app) {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if now - self.last < EVERY {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY - (now - self.last)));
+            return;
+        }
+        self.last = now;
+        self.write(app);
+    }
+
+    /// Whether the open document has changes that no copy holds yet. Deletes the copy of a document that needs none.
+    fn pending(&mut self, app: &WordApp) -> bool {
         let s = &app.session;
         for w in self.store.take_written() {
             if self.current.as_ref().is_some_and(|(_, k)| *k == w.key) {
@@ -87,23 +111,18 @@ impl WebRecovery {
             self.forget();
         }
         // A password-protected document never leaves a plain copy behind.
-        if s.password.is_some() {
+        if s.password.is_some() || !s.dirty {
             self.forget();
-            return;
+            return false;
         }
-        if !s.dirty {
-            self.forget();
-            return;
-        }
+        self.queued != Some(s.rev())
+    }
+
+    /// Hand the store a copy of the open document.
+    fn write(&mut self, app: &WordApp) {
+        let s = &app.session;
+        let id = s.document_id();
         let rev = s.rev();
-        if self.queued == Some(rev) {
-            return;
-        }
-        let now = ctx.input(|i| i.time);
-        if now - self.last < EVERY {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY - (now - self.last)));
-            return;
-        }
         let name = s
             .file_name
             .clone()
@@ -113,7 +132,6 @@ impl WebRecovery {
             Ok(b) => b,
             Err(e) => {
                 log::warn!("recovery copy not encoded: {e}");
-                self.last = now;
                 return;
             }
         };
@@ -123,7 +141,6 @@ impl WebRecovery {
             Ok(()) => self.queued = Some(rev),
             Err(e) => log::warn!("recovery copy not stored: {e}"),
         }
-        self.last = now;
     }
 
     /// The open document has nothing unsaved (or is gone): its copy is deleted.

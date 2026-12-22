@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Checks out an app's newest storytold release and applies its patches from overrides.json.
 
-    tools/prepare.py <app> --src <checkout dir> --out <result dir> [--manifest manifest.json] [--force]
+    tools/prepare.py <app> --src <checkout dir> --out <result dir> [--manifest manifest.json]
+                     [--original dir] [--force]
 
 Writes <result dir>/result.json and prints `build=true|false` for $GITHUB_OUTPUT:
 - each fix is a rules file (`rules`: tools/rules.py looks the places up in the code), an upstream PR (`pr`) or a patch
   file in this repository (`patch`: one squashed diff against the release it was made for). A PR is cherry-picked from
   storytold's main; a patch file is applied with `git apply --3way`;
 - a patch whose PR merged before the release, or whose file's change is already in the release (it applies in
-  reverse, or a rules file's `already` finds it), is dropped; when every patch is dropped the app needs no override (`status: upstream`);
+  reverse, or a rules file's `already` finds it), is dropped. So is one whose `checks` all passed on storytold's own
+  release (--original, written by tools/change_check.py): it is not needed. Without that report every fix is taken as
+  needed. When every patch is dropped the app needs no override (`status: upstream`);
 - a library override (`libs`) is a patch file on top of one storytold commit of the library. The result is a local
   git repository `<result dir>/libs/<repo>` with one branch per override and fixed commit dates, so a commit id
   only depends on the inputs. Builds reach it through a git `insteadOf` for `https://github.com/<branch's owner>/<repo>`
@@ -228,12 +231,38 @@ def apply_rules(src, patch, tag):
     return hashlib.sha256(changes.encode()).hexdigest()
 
 
+def passed_without_us(folder, app, tag):
+    """The checks that storytold's own release passed (tools/change_check.py). None of them when the report is missing or
+    is about another release: then every fix goes in. It is in the folder or, as download-artifact may leave it, in
+    <folder>/original-<app>/."""
+    own = os.path.join(folder, f"original-{app}")
+    path = os.path.join(own if os.path.isdir(own) else folder, "original.json")
+    try:
+        with open(path) as f:
+            report = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(report, dict) or report.get("app") != app or report.get("tag") != tag:
+        return set()
+    passed = report.get("passed")
+    if not isinstance(passed, list):
+        return set()
+    return {name for name in passed if isinstance(name, str)}
+
+
+def needless(patch, passed):
+    """Whether storytold's own release already does everything this fix is for."""
+    checks = patch.get("checks")
+    return bool(checks) and set(checks) <= passed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("app")
     ap.add_argument("--src", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--manifest", default=os.path.join(ROOT, "manifest.json"))
+    ap.add_argument("--original", default="", help="folder with what tools/change_check.py found on storytold's own release")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
@@ -252,7 +281,12 @@ def main():
     git(a.src, "config", "user.email", "craft-web-overrides@users.noreply.github.com")
 
     applied, dropped = [], []
+    passed = passed_without_us(a.original, a.app, tag)
     for patch in patches:
+        if needless(patch, passed):
+            label = patch.get("patch") or patch.get("rules") or f"{UPSTREAM}/{a.app}#{patch['pr']}"
+            dropped.append({"patch": label, "reason": f"not needed: storytold's {tag} passes its checks"})
+            continue
         if "patch" in patch or "rules" in patch:
             label = patch.get("patch") or patch["rules"]
             digest = apply_patch_file(a.src, patch, tag) if "patch" in patch else apply_rules(a.src, patch, tag)

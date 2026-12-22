@@ -26,12 +26,15 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Once a day (04:41 UTC) it looks for new
    storytold releases (a small job) and builds only an app whose newest release has not been tried yet; a run by hand
    can name apps or force a rebuild.
-   Each app goes through [`app.yml`](.github/workflows/app.yml) on its own (build, test, start, publish), so it is live as soon
+   Each app goes through [`app.yml`](.github/workflows/app.yml) on its own (original, build, test, start, changes, publish), so it is live as soon
    as it has passed and never waits for another app.
-   For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
+   Before any of our code goes in, [`tools/change_check.py`](tools/change_check.py) opens storytold's own release in a real
+   browser and tries what each fix is for (the fix's `checks` in `overrides.json`): edit, reload, close the browser by
+   force, save, open a second tab. A fix whose checks all pass there, twice, is not needed.
+   For each app, [`tools/prepare.py`](tools/prepare.py) then checks out the newest storytold release tag and
    adds the fixes to it:
    - a fix that the release already has (its PR was merged, its patch file is already in it, or its rules file's
-     `already` finds it) is dropped;
+     `already` finds it) is dropped, and so is one that storytold's own release does not need;
    - when every fix of an app is dropped, the app leaves the manifest and the mirror goes back to
      storytold's own zip;
    - two lines added at the same place in a `Cargo.toml` are both kept, and `Cargo.lock` starts from the release's own;
@@ -46,11 +49,14 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    Then [`tools/start_check.py`](tools/start_check.py) opens the built app in headless Chrome under the live site's content
    security policy. The app must finish loading, draw its window, and still be drawing after some clicks and keys and
    in a new document, and start again when the page is reloaded, with no crash. Pictures of each step are kept with the run.
+   Last, [`tools/change_check.py`](tools/change_check.py) runs the same checks as in step 2 on the built app, and all of them must
+   pass. Failing without the fix and passing with it is what shows that the fix works. Checks for Safari run in WebKit,
+   the engine Safari uses, on GitHub's Macs. Those have no WebGPU, so a shader fix is checked against WebKit's size limit instead.
 4. When all of it passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
    URL and SHA-256 in `manifest.json` ([`tools/publish.sh`](tools/publish.sh) commits it), and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
-6. When a fix doesn't fit a new release, or the build, its tests or the start check fail, the app's `manifest.json` entry stays as it is:
+6. When a fix doesn't fit a new release, or the build, its tests, the start check or a check of a fix fails, the app's `manifest.json` entry stays as it is:
    the last version that passed stays live. The app is tried again on the next two days, in case it was only a stopped
    runner or a network error, and storytold's next release is tried by itself. After a week, and then once
    a week, [`tools/overdue.py`](tools/overdue.py) fails the daily run, which is when GitHub sends an email. After 30
@@ -60,6 +66,8 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 ## Adding a fix
 
 Add the rules file, patch file or PR to the app's `patches` in `overrides.json`, push, and start the build workflow.
+Name its `checks` there too, from the list in [`tools/change_check.py`](tools/change_check.py). When none of them tries what the fix
+is for, write one: it must fail on storytold's release. A fix without checks is not published.
 
 Use rules when the fix is new code plus a few lines that hook it up. [`tools/rules.py`](tools/rules.py) describes the
 format; `python3 tools/rules_test.py` tests it. Give each rules file an `already` that recognizes storytold's own

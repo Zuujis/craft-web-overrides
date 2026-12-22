@@ -146,6 +146,10 @@ class Browser:
             raise
         return self
 
+    def options(self):
+        return {"args": ["--headless=new", f"--window-size={SIZE[0]},{SIZE[1]}", "--mute-audio", "--no-first-run",
+                         "--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]}
+
     def open(self):
         for _ in range(50):
             try:
@@ -153,9 +157,7 @@ class Browser:
                 break
             except OSError:
                 time.sleep(0.2)
-        options = {"args": ["--headless=new", f"--window-size={SIZE[0]},{SIZE[1]}", "--mute-audio", "--no-first-run",
-                            "--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]}
-        asked = {"capabilities": {"alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": options,
+        asked = {"capabilities": {"alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": self.options(),
                                                   "goog:loggingPrefs": {"browser": "ALL"},
                                                   "timeouts": {"script": 60000, "pageLoad": 120000}}}}
         self.base += "/session/" + self.call("POST", "/session", asked)["sessionId"]

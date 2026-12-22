@@ -1,10 +1,16 @@
 # Builds and tests one app, then publishes it. build.yml calls this once for each app, so an app goes live as soon as it
 # has passed, whatever the others are doing.
 #
-# A patched app is published only when the tests of everything our fixes change pass (tools/test_patch.py), and the built
-# app starts and runs in a real browser (tools/start_check.py). Otherwise its last good version stays live.
+# overrides.json names the checks of every fix. They run on storytold's own release first (tools/change_check.py), and a
+# fix that release does not need is left out. When it needs none, nothing is built and storytold's own release is served.
 #
-# The build, test and start jobs run other people's code, so they have read-only permissions and no token in their checkout.
+# A patched app is published only when the tests of everything our fixes change pass (tools/test_patch.py), the built app
+# starts and runs in a real browser (tools/start_check.py), and it passes every check of our fixes (tools/change_check.py).
+# Otherwise its last good version stays live.
+#
+# Checks for Safari run in WebKit, the engine Safari uses, on GitHub's Macs.
+#
+# The original, build, test, start and changes jobs run other people's code, so they have read-only permissions and no token in their checkout.
 # Only the publish job can write, and it runs this repository's own code from main.
 #
 # What the jobs hand to each other is kept for one day, the shortest GitHub offers: a published build is a release already.
@@ -24,7 +30,34 @@ permissions:
   contents: read
 
 jobs:
+  # Tries what our fixes are for on storytold's own release, before any of our code goes in.
+  original:
+    runs-on: ${{ inputs.app == 'filmcraft' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check storytold's own release
+        run: python3 -I tools/change_check.py original "$APP" "$RUNNER_TEMP/original"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: original-${{ inputs.app }}
+          path: ${{ runner.temp }}/original
+          if-no-files-found: ignore
+          # So a job that is run again can hand over its new result.
+          overwrite: true
+          retention-days: 1
+
   build:
+    needs: original
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 200
     continue-on-error: true
@@ -44,6 +77,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # By pattern: without it every fix is taken as needed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/original
+          pattern: original-${{ inputs.app }}
 
       - name: Free disk space
         run: |
@@ -68,7 +106,20 @@ jobs:
           set -euo pipefail
           force=()
           [ "$FORCE" = true ] && force=(--force)
-          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
+          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" \
+            --original "$RUNNER_TEMP/original" "${force[@]}" >>"$GITHUB_OUTPUT"
+
+      # The released wasm-bindgen needs 21 GB for vectorcraft and the runner has 16, so it was shut down
+      # there. As in storytold's release: a build of the same version that needs 8 GB, and swap.
+      - name: Install wasm-bindgen with lower memory use
+        if: steps.prepare.outputs.build == 'true' && inputs.app == 'vectorcraft'
+        uses: storytold/craft-common-actions/actions/install-wasm-bindgen@c426c7b701cecfd98f44f072ad39835d692f2cf6
+        with:
+          lockfile: ${{ runner.temp }}/src/Cargo.lock
+
+      - name: Add swap
+        if: steps.prepare.outputs.build == 'true'
+        uses: storytold/craft-common-actions/actions/add-swap@c426c7b701cecfd98f44f072ad39835d692f2cf6
 
       # The released wasm-bindgen needs 21 GB for vectorcraft and the runner has 16, so it was shut down
       # there. As in storytold's release: a build of the same version that needs 8 GB, and swap.
@@ -106,6 +157,8 @@ jobs:
 
   # Tests everything our fixes change, beside the build. Nothing is published unless they pass.
   test:
+    needs: original
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     continue-on-error: true
@@ -119,6 +172,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # By pattern: without it every fix is taken as needed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/original
+          pattern: original-${{ inputs.app }}
 
       - name: Free disk space
         run: |
@@ -131,7 +189,8 @@ jobs:
           set -euo pipefail
           force=()
           [ "$FORCE" = true ] && force=(--force)
-          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
+          python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" \
+            --original "$RUNNER_TEMP/original" "${force[@]}" >>"$GITHUB_OUTPUT"
 
       - name: Install the app's Linux packages
         if: steps.prepare.outputs.build == 'true'
@@ -188,9 +247,41 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # A failed build, test or start is written down here too, so this always runs.
+  # Tries what our fixes are for on our build. Nothing is published unless every check passes.
+  changes:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ${{ inputs.app == 'filmcraft' && 'macos-26' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Named, so it always lands in this folder. Without a build there is nothing to check, and publish says so.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: result-${{ inputs.app }}
+          path: ${{ runner.temp }}/built
+      - name: Check our fixes
+        run: python3 -I tools/change_check.py patched "$APP" "$RUNNER_TEMP/built" "$RUNNER_TEMP/changes"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: changes-${{ inputs.app }}
+          path: ${{ runner.temp }}/changes
+          if-no-files-found: ignore
+          # So a job that is run again can hand over its new result.
+          overwrite: true
+          retention-days: 1
+
+  # A failed build, test, start or check is written down here too, so this always runs.
   publish:
-    needs: [build, test, start]
+    needs: [build, test, start, changes]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -216,5 +307,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/start
           pattern: start-${{ inputs.app }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/changes
+          pattern: changes-${{ inputs.app }}
       - name: Publish
-        run: TESTS_DIR="$RUNNER_TEMP/tests" START_DIR="$RUNNER_TEMP/start" tools/publish.sh "$RUNNER_TEMP/results" "$APP"
+        env:
+          TESTS_DIR: ${{ runner.temp }}/tests
+          START_DIR: ${{ runner.temp }}/start
+          CHANGES_DIR: ${{ runner.temp }}/changes
+        run: tools/publish.sh "$RUNNER_TEMP/results" "$APP"

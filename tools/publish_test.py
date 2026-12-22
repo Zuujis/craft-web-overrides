@@ -153,5 +153,33 @@ class Start(unittest.TestCase):
         self.assertEqual(self.problem(passed="yes", problem="<b>"), "start check: it does not work")
 
 
+class Changes(unittest.TestCase):
+    PATCHES = [{"checks": ["one", "two"]}, {"checks": ["two", "three"]}]
+
+    def problem(self, patches=PATCHES, missing=False, **changes):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.zip")
+            with open(path, "wb") as f:
+                f.write(b"zip")
+            os.mkdir(os.path.join(tmp, "changes-a"))
+            report = {"app": "a", "id": "1", "sha256": publish.sha256(path), "passed": ["one", "three", "two"], "failed": [], **changes}
+            if not missing:
+                write(tmp, "changes-a/changes.json", report)
+            with mock.patch.dict(os.environ, {"CHANGES_DIR": tmp}):
+                return publish.change_problem("a", "1", path, patches)
+
+    def test_every_check_of_this_very_build_must_have_passed(self):
+        self.assertIsNone(self.problem())
+        self.assertIn("another build", self.problem(sha256="0"))
+        self.assertIn("another build", self.problem(id="2"))
+        self.assertIn("another build", self.problem(app="b"))
+        self.assertIn("did not finish", self.problem(missing=True))
+        self.assertEqual(self.problem(passed=["one", "<b>"], failed=["<b>"]), "our fixes don't work: two, three")
+        self.assertEqual(self.problem(passed="one two three"), "our fixes don't work: one, two, three")
+
+    def test_a_fix_without_checks_is_not_published(self):
+        self.assertIn("no checks", self.problem(patches=[{"checks": ["one"]}, {}]))
+
+
 if __name__ == "__main__":
     unittest.main()
