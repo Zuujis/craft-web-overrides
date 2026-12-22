@@ -38,6 +38,8 @@ jobs:
           set -euo pipefail
           python3 -I tools/rules_test.py
           python3 -I tools/publish_test.py
+          python3 -I tools/test_patch_test.py
+          python3 -I tools/start_check_test.py
       - name: Look for apps to build
         id: look
         env:
@@ -60,7 +62,7 @@ jobs:
     if: needs.releases.outputs.apps != '[]'
     strategy:
       fail-fast: false
-      # Each app is a build job and a test job, and GitHub runs 20 jobs at once.
+      # Each app is a build job, a test job and a short start job, and GitHub runs 20 jobs at once.
       max-parallel: 8
       matrix:
         app: ${{ fromJSON(needs.releases.outputs.apps) }}

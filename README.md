@@ -26,7 +26,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Once a day (04:41 UTC) it looks for new
    storytold releases (a small job) and builds only an app whose newest release has not been tried yet; a run by hand
    can name apps or force a rebuild.
-   Each app goes through [`app.yml`](.github/workflows/app.yml) on its own (build, test, publish), so it is live as soon
+   Each app goes through [`app.yml`](.github/workflows/app.yml) on its own (build, test, start, publish), so it is live as soon
    as it has passed and never waits for another app.
    For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
    adds the fixes to it:
@@ -40,13 +40,17 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 3. The app is built the way storytold's release workflow builds it ([`tools/build.sh`](tools/build.sh):
    `packaging/web/package.sh` with the app's pinned Rust, translations and fonts, and the same Trunk), only when its release tag or patch commits changed.
    [`tools/check_imports.py`](tools/check_imports.py) then checks that every script the app loads is in the zip.
-   Beside the build, [`tools/test_patch.py`](tools/test_patch.py) runs the tests of the library crates the patches
-   touch. A test that also fails on storytold's release without the patch is ignored.
-4. When both passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
+   Beside the build, [`tools/test_patch.py`](tools/test_patch.py) runs the tests of everything our fixes change: the
+   app's library crates, its web part, and our own code in the libraries it uses (some of those tests run in headless
+   Chrome). A test that also fails on storytold's release without the patch is ignored.
+   Then [`tools/start_check.py`](tools/start_check.py) opens the built app in headless Chrome under the live site's content
+   security policy. The app must finish loading, draw its window, and still be drawing after some clicks and keys and
+   in a new document, and start again when the page is reloaded, with no crash. Pictures of each step are kept with the run.
+4. When all of it passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
    URL and SHA-256 in `manifest.json` ([`tools/publish.sh`](tools/publish.sh) commits it), and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
-6. When a fix doesn't fit a new release, or the build or its tests fail, the app's `manifest.json` entry stays as it is:
+6. When a fix doesn't fit a new release, or the build, its tests or the start check fail, the app's `manifest.json` entry stays as it is:
    the last version that passed stays live. The app is tried again on the next two days, in case it was only a stopped
    runner or a network error, and storytold's next release is tried by itself. After a week, and then once
    a week, [`tools/overdue.py`](tools/overdue.py) fails the daily run, which is when GitHub sends an email. After 30

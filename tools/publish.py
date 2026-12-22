@@ -5,7 +5,8 @@
                                                  with app names, only those are touched)
 
 When TESTS_DIR is set, a built app is published only if <TESTS_DIR>/tests-<app>/tests.json (tools/test_patch.py) says
-that its tests passed.
+that its tests passed. When START_DIR is set, it is published only if <START_DIR>/start-<app>/start.json
+(tools/start_check.py) says that this very zip starts and runs in a browser.
 
 For an app built in this run: a release `<app>-<version>-z<id>` with the zip, and its manifest entry.
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
@@ -170,6 +171,27 @@ def test_problem(app, ident):
     return f"tests failed: {', '.join(names[:3])}{more}" if names else "the tests did not build or run (see the run log)"
 
 
+# What tools/start_check.py found, in words. Its own text comes from the app's page, so it is not repeated.
+START_PROBLEMS = {"loading": "it never finished loading", "blank": "it shows an empty window", "stopped": "it crashed",
+                  "frozen": "it stopped answering", "browser": "the browser could not run it"}
+
+
+def start_problem(app, ident, zip_path):
+    """Why the start check keeps the app from being published; None when the app started and ran."""
+    if "START_DIR" not in os.environ:
+        return None
+    path = os.path.join(app_dir(os.environ["START_DIR"], app, "start"), "start.json")
+    if not os.path.exists(path):
+        return "the start check did not finish (see the run log)"
+    with open(path) as f:
+        start = json.load(f)
+    if start.get("app") != app or start.get("id") != ident or start.get("sha256") != sha256(zip_path):
+        return "the start check was of another build"
+    if start.get("passed") is True:
+        return None
+    return f"start check: {START_PROBLEMS.get(str(start.get('problem')), 'it does not work')}"
+
+
 def old_status():
     """The (app, result) rows of the STATUS.md the last run wrote."""
     path = os.path.join(ROOT, "STATUS.md")
@@ -255,7 +277,7 @@ def main():
         if len(zips) != 1:
             status.append(failed(app, f"build gave {len(zips)} zips", manifest))
             continue
-        problem = test_problem(app, r["id"])
+        problem = test_problem(app, r["id"]) or start_problem(app, r["id"], zips[0])
         if problem:
             status.append(failed(app, problem, manifest))
             continue

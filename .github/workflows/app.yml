@@ -1,10 +1,13 @@
 # Builds and tests one app, then publishes it. build.yml calls this once for each app, so an app goes live as soon as it
 # has passed, whatever the others are doing.
 #
-# A patched app is published only when the tests of the crates its patch touches pass (tools/test_patch.py).
+# A patched app is published only when the tests of everything our fixes change pass (tools/test_patch.py), and the built
+# app starts and runs in a real browser (tools/start_check.py). Otherwise its last good version stays live.
 #
-# The build and test jobs run other people's build scripts, so they have read-only permissions and no token in their checkout.
+# The build, test and start jobs run other people's code, so they have read-only permissions and no token in their checkout.
 # Only the publish job can write, and it runs this repository's own code from main.
+#
+# What the jobs hand to each other is kept for one day, the shortest GitHub offers: a published build is a release already.
 name: One app
 
 on:
@@ -87,9 +90,9 @@ jobs:
           if-no-files-found: ignore
           # So a job that is run again can hand over its new result.
           overwrite: true
-          retention-days: 3
+          retention-days: 1
 
-  # Tests the crates each patch touches, beside the build. Nothing is published unless they pass.
+  # Tests everything our fixes change, beside the build. Nothing is published unless they pass.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -139,11 +142,43 @@ jobs:
           if-no-files-found: ignore
           # So a job that is run again can hand over its new result.
           overwrite: true
-          retention-days: 3
+          retention-days: 1
 
-  # A failed build or test is written down here too, so this always runs.
+  # Opens the built app in a real browser. Nothing is published unless it starts and keeps running.
+  start:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Named, so it always lands in this folder. Without a build there is nothing to start, and publish says so.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: result-${{ inputs.app }}
+          path: ${{ runner.temp }}/built
+      - name: Start the app
+        run: python3 -I tools/start_check.py "$APP" "$RUNNER_TEMP/built" "$RUNNER_TEMP/start"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: start-${{ inputs.app }}
+          path: ${{ runner.temp }}/start
+          if-no-files-found: ignore
+          # So a job that is run again can hand over its new result.
+          overwrite: true
+          retention-days: 1
+
+  # A failed build, test or start is written down here too, so this always runs.
   publish:
-    needs: [build, test]
+    needs: [build, test, start]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -165,5 +200,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/tests
           pattern: tests-${{ inputs.app }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/start
+          pattern: start-${{ inputs.app }}
       - name: Publish
-        run: TESTS_DIR="$RUNNER_TEMP/tests" tools/publish.sh "$RUNNER_TEMP/results" "$APP"
+        run: TESTS_DIR="$RUNNER_TEMP/tests" START_DIR="$RUNNER_TEMP/start" tools/publish.sh "$RUNNER_TEMP/results" "$APP"

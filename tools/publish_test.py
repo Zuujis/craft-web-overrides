@@ -131,5 +131,27 @@ class Release(unittest.TestCase):
         self.assertIn("PATCH", self.calls(None, draft=True))
 
 
+class Start(unittest.TestCase):
+    def problem(self, **changes):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "a.zip")
+            with open(path, "wb") as f:
+                f.write(b"zip")
+            os.mkdir(os.path.join(tmp, "start-a"))
+            start = {"app": "a", "id": "1", "sha256": publish.sha256(path), "passed": True, "problem": None, **changes}
+            if not changes.get("missing"):
+                write(tmp, "start-a/start.json", start)
+            with mock.patch.dict(os.environ, {"START_DIR": tmp}):
+                return publish.start_problem("a", "1", path)
+
+    def test_only_the_very_build_that_started_is_published(self):
+        self.assertIsNone(self.problem())
+        self.assertIn("another build", self.problem(sha256="0"))
+        self.assertIn("another build", self.problem(id="2"))
+        self.assertIn("did not finish", self.problem(missing=True))
+        self.assertEqual(self.problem(passed=False, problem="stopped"), "start check: it crashed")
+        self.assertEqual(self.problem(passed="yes", problem="<b>"), "start check: it does not work")
+
+
 if __name__ == "__main__":
     unittest.main()
