@@ -73,8 +73,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/effectcraft-0.27.0-za43f688b",
-    "sha256": "180775add3902a1a4da01f356c808073f8ce03117d170b83c052206ea4ecb54c",
-    "source": "a9fed0e984104c45b17d6de164faed14ac2bde34",
+    "sha256": "b60a3ca828ac41c32df9ca8a3ee7f0e4b0ac034dafa0a547177c0bc6244bdfe1",
+    "source": "c7ce22ba09f584ed1f09460605c6b07d7a733f0c",
     "upstream_tag": "v0.27.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/effectcraft-0.27.0-za43f688b/effectcraft-web-0.27.0.zip",
     "version": "0.27.0"
