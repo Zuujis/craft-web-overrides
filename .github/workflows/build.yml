@@ -69,8 +69,8 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
-      # A few at a time keeps the load on GitHub (and on storytold's downloads) modest.
-      max-parallel: 3
+      # Each app is a build job and a test job, and GitHub runs 20 jobs at once.
+      max-parallel: 8
       matrix:
         app: ${{ fromJSON(needs.releases.outputs.apps) }}
     env:
@@ -142,7 +142,7 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 8
       matrix:
         app: ${{ fromJSON(needs.releases.outputs.apps) }}
     env:
