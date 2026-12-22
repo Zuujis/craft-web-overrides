@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rules  # noqa: E402
 
 UPSTREAM = "storytold"
+OLD_LIBS = "zuujis-craft/craft-libs"
 # A release version becomes a git ref, a release name here and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -108,7 +109,8 @@ def build_libs(libs, out):
             repos[repo] = path
         if not re.fullmatch(r"[0-9a-f]{40}", lib["base"]):
             sys.exit(f"library override {name}: base is not a commit")
-        git(path, "fetch", "-q", "--depth", "1", f"https://github.com/{lib['upstream']}.git", lib["base"])
+        # With its whole history: cargo refuses to fetch a branch from a shallow repository.
+        git(path, "fetch", "-q", f"https://github.com/{lib['upstream']}.git", lib["base"])
         git(path, "-c", "advice.detachedHead=false", "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD")
         r = subprocess.run(["git", "-C", path, "apply", "--index", patch_path(lib["patch"])], capture_output=True, text=True)
         if r.returncode != 0:
@@ -138,19 +140,21 @@ def lib_uses(src, libs, commits):
     uses = []
     for name, lib in sorted(libs.items()):
         repo, _, branch = lib["branch"].partition(":")
-        source = f"git+https://github.com/{repo}?branch={branch}#"
+        # An older patch file may still name the library's earlier address; tools/build.sh serves both.
+        address = rf"git\+https://github\.com/(?:{re.escape(repo)}|{re.escape(OLD_LIBS)})\?branch={re.escape(branch)}#"
+        source = re.compile(rf'^source = "{address}')
         packages, current = [], None
         for line in lock.splitlines():
             if line.startswith("name = "):
                 current = line.split('"')[1]
-            elif line.startswith(f'source = "{source}') and current:
+            elif source.match(line) and current:
                 packages.append(current)
         if not packages:
             # The lock is the release's when the patch's own didn't apply; cargo adds the library during the build.
             packages = manifest_uses(src, repo, branch)
         if not packages:
             continue
-        lock = re.sub(re.escape(source) + r"[0-9a-f]{40}", source + commits[name], lock)
+        lock = re.sub(rf"({address})[0-9a-f]{{40}}", rf"\g<1>{commits[name]}", lock)
         uses.append({"lib": name, "branch": lib["branch"], "why": lib.get("why", ""), "commit": commits[name],
                      "packages": sorted(set(packages)), "patch": sha256(patch_path(lib["patch"]))})
     if uses and lock:

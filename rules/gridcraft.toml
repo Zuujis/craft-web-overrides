@@ -11,7 +11,7 @@ from = "gridcraft/recovery.rs"
 [[dependency]]
 file = "apps/gridcraft-web/Cargo.toml"
 table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
-line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+line = '''craft-web-recovery = { git = "https://github.com/Zuujis/craft-libs", branch = "web-recovery" }'''
 
 [[edit]]
 file = "apps/gridcraft-web/src/main.rs"

@@ -21,7 +21,7 @@ line = '''deckcraft-model = { workspace = true }'''
 [[dependency]]
 file = "apps/deckcraft-web/Cargo.toml"
 table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
-line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+line = '''craft-web-recovery = { git = "https://github.com/Zuujis/craft-libs", branch = "web-recovery" }'''
 
 [[edit]]
 file = "apps/deckcraft-web/src/main.rs"

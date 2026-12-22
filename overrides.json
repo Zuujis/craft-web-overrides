@@ -1,14 +1,14 @@
 {
   "libs": {
     "craft-libs": {
-      "branch": "zuujis-craft/craft-libs:web-recovery",
+      "branch": "Zuujis/craft-libs:web-recovery",
       "upstream": "storytold/craft-libs",
       "base": "e36f1890186558e0a2195750e798d641f5983b0f",
       "patch": "patches/craft-libs.patch",
       "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
     },
     "craft-libs-dwg": {
-      "branch": "zuujis-craft/craft-libs:web-dwg",
+      "branch": "Zuujis/craft-libs:web-dwg",
       "upstream": "storytold/craft-libs",
       "base": "85856141f16244b6487273426b6b72973bc1225c",
       "patch": "patches/craft-libs-dwg.patch",

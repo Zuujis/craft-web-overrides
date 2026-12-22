@@ -83,9 +83,12 @@ export CARGO_NET_GIT_FETCH_WITH_CLI=true
 n=${GIT_CONFIG_COUNT:-0}
 for lib in "$out"/libs/*/; do
   [ -d "$lib/.git" ] || continue
-  export "GIT_CONFIG_KEY_$n=url.file://${lib%/}.insteadOf" "GIT_CONFIG_VALUE_$n=https://github.com/zuujis-craft/$(basename "$lib")"
-  n=$((n + 1))
-  export GIT_CONFIG_COUNT=$n
+  # The second owner is the library's earlier address, which older patch files still name.
+  for owner in Zuujis zuujis-craft; do
+    export "GIT_CONFIG_KEY_$n=url.file://${lib%/}.insteadOf" "GIT_CONFIG_VALUE_$n=https://github.com/$owner/$(basename "$lib")"
+    n=$((n + 1))
+    export GIT_CONFIG_COUNT=$n
+  done
 done
 
 # Dependencies come from the Gitea copy where it has every commit the app pins (nearer than GitHub), else GitHub.

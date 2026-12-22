@@ -17,7 +17,8 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 
    Under `libs` are **library overrides**: a patch file on top of one commit (`base`) of storytold's
    [craft-libs](https://github.com/storytold/craft-libs) that app patches depend on with
-   `git = "https://github.com/zuujis-craft/craft-libs", branch = "…"`. Each build creates that library as a local
+   `git = "https://github.com/Zuujis/craft-libs", branch = "…"`. [That repository](https://github.com/Zuujis/craft-libs)
+   shows the result; the patch file here is what builds use. Each build creates that library as a local
    git repository (fixed dates, so the same inputs give the same commits) and reaches it through a git `insteadOf`; the
    app's `Cargo.lock` is moved to its commit, and the patch file is part of the build id, so a fix in the library
    rebuilds every app that uses it. Code several apps need (the web builds' crash-recovery autosave,
