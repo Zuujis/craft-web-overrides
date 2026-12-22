@@ -37,8 +37,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.20.0-zada9f5c4",
-    "sha256": "3f009776147bd6e54f01fab372274d72af9e56ccdfcb23356e01729de1508750",
-    "source": "cb0925b825a8907ed74acc5a15936c2d7d5bed78",
+    "sha256": "66e35bd43af4718ba662735dcd3c64557e0c73c17f519ca417484c97a9ce3573",
+    "source": "ff0a992109e2523b1ad6c2dbdc76f90e74fdafce",
     "upstream_tag": "v0.20.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/deckcraft-0.20.0-zada9f5c4/deckcraft-web-0.20.0.zip",
     "version": "0.20.0"
