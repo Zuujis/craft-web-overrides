@@ -1,10 +1,10 @@
 # Status
 
-Last run 2026-12-22 15:06 UTC.
+Last run 2026-12-22 15:12 UTC.
 
 | App | Result |
 | --- | --- |
-| cadcraft | built cadcraft-0.22.1-z186e1af1 |
+| cadcraft | unchanged: 0.22.1-z186e1af1 |
 | deckcraft | built deckcraft-0.20.0-zada9f5c4 |
 | designcraft | failed: build gave 0 zips; still serving 0.23.0-z01335f14 |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
