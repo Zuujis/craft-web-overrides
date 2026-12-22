@@ -80,19 +80,19 @@
     "version": "0.27.0"
   },
   "filmcraft": {
-    "dir": "0.21.1-z859b7c79",
-    "id": "859b7c79",
+    "dir": "0.21.1-zace19cb9",
+    "id": "ace19cb9",
     "patches": [
       {
-        "patch": "patches/filmcraft.patch",
+        "patch": "rules/filmcraft.toml",
         "why": "Safari writes the whole wasm heap to OPFS when given a view into it, so crash-recovery snapshots and meta were 15 MB of garbage and nothing was recovered; the bytes are copied first"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-z859b7c79",
-    "sha256": "85645e73abaa5c95ec65192e2e5cc01a69bcc9a40e488055effe7b546a3ae295",
-    "source": "aa62ef41acf115eb1ae590a386cc5fd0ec8dad1e",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-zace19cb9",
+    "sha256": "5eda0dec01b1bd59d2d5eaec315020bb2715d7efe14160da9a8f1dc4f461e007",
+    "source": "1442e092b1e9de235f5f1ae26d23d37f01a73945",
     "upstream_tag": "v0.21.1",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/filmcraft-0.21.1-z859b7c79/filmcraft-web-0.21.1.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/filmcraft-0.21.1-zace19cb9/filmcraft-web-0.21.1.zip",
     "version": "0.21.1"
   },
   "gridcraft": {
