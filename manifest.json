@@ -57,8 +57,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-zd2ccb75f",
-    "sha256": "0922f59d3d5121ff79a335054fbed0d6db918b6bb3a81c45a883a2217d068135",
-    "source": "357d60acb500c834c1bbeb9d8d845fb95f9d9665",
+    "sha256": "fb5228b5e24b2e719ff23b62523678a9701fde2e95ddcb1f5e48bc97fbcebac5",
+    "source": "a4145c2d3a835ce3a4b361c81d4406753daf9ac3",
     "upstream_tag": "v0.23.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/designcraft-0.23.0-zd2ccb75f/designcraft-web-0.23.0.zip",
     "version": "0.23.0"
