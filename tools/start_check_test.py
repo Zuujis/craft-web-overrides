@@ -3,7 +3,7 @@
 
 With chromedriver (GitHub's runners have it) small pages that work and that break in every way are opened too.
 """
-import contextlib, io, os, shutil, struct, sys, tempfile, unittest, zlib
+import concurrent.futures, contextlib, io, os, shutil, struct, subprocess, sys, tempfile, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -117,5 +117,28 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.problem("draw(); new Function('loaded()')();"), "stopped")
 
 
+def run_alone(name):
+    """Runs one test in a process of its own; (passed, output)."""
+    done = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), name],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    return done.returncode == 0, done.stdout
+
+
+def run_side_by_side():
+    """The pages mostly wait, and every app's build waits for them, so four are open at a time. The number that failed."""
+    names = [f"{case.__name__}.{name}" for case in (Picture, Log, Pages)
+             for name in unittest.defaultTestLoader.getTestCaseNames(case)]
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for name, (passed, output) in zip(names, pool.map(run_alone, names)):
+            print(output, flush=True)
+            if not passed:
+                failed.append(name)
+    print(f"{len(names)} tests, {len(failed)} failed: {', '.join(failed) or 'none'}")
+    return len(failed)
+
+
 if __name__ == "__main__":
+    if DRIVER and len(sys.argv) == 1:
+        sys.exit(1 if run_side_by_side() else 0)
     unittest.main()
