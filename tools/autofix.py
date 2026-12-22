@@ -18,9 +18,11 @@ This handles other people's code, so:
 - A change to a file that neither the patch nor a compiler error names is refused.
 - Nothing from this repository is executed: overrides.json, STATUS.md and the patches are read as data. `install`
   copies this file and prepare.py, so a later push here changes nothing that runs until `install` is run again.
+- When this Mac has a shared build queue (CRAFT_AUTOFIX_QUEUE names the folder holding its scripts), builds take a
+  turn in it: they are listed there with their output, wait for other builds, and can be cancelled there.
 - Pushing uses the GitHub account in VPS Manager, which keeps the token; it is never written to a file or a log.
 """
-import argparse, fcntl, hashlib, json, os, plistlib, re, shutil, subprocess, sys, time, urllib.request
+import argparse, contextlib, fcntl, hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import prepare  # noqa: E402
@@ -34,6 +36,8 @@ HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".local/share/craft-autofix")
 LABEL = "com.zuujis.craft-autofix"
 PLIST = os.path.join(HOME, "Library/LaunchAgents", LABEL + ".plist")
+QUEUE = os.environ.get("CRAFT_AUTOFIX_QUEUE", "")
+BUILD_LOG = os.path.join(STATE, "build.log")
 MODEL = "sonnet"
 ROUNDS = 3
 TRIES = 3
@@ -48,6 +52,15 @@ SENSITIVE = re.compile(r"(^|/)(build\.rs|rust-toolchain(\.toml)?|\.cargo/.*|pack
 
 class GiveUp(Exception):
     pass
+
+
+class Cancelled(BaseException):
+    """Someone stopped this run (the queue's cancel button, or a shutdown)."""
+
+
+def cancel(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up must not be cut short
+    raise Cancelled()
 
 
 def log(*words):
@@ -65,6 +78,43 @@ def run(args, check=True, **kw):
     if check and r.returncode != 0:
         raise GiveUp(f"{' '.join(args[:6])} failed: {(r.stderr or r.stdout)[-600:]}")
     return r
+
+
+def queue(*args):
+    script = '. "$ROOT/scripts/site.d/lib.sh" && queue_py "$@"'
+    env = {**os.environ, "ROOT": QUEUE}
+    return run(["/bin/bash", "-c", script, "queue", *args], env=env).stdout.strip()
+
+
+@contextlib.contextmanager
+def build_turn(job):
+    """Holds this Mac's turn in the shared build queue. Without a queue it does nothing; one that is named but can't
+    be joined stops the build, so that it never runs unseen beside another."""
+    open(BUILD_LOG, "w").close()
+    if not QUEUE:
+        yield
+        return
+    pid = str(os.getpid())
+    ticket, job_id = queue("take", "mac", pid, "owner", job, BUILD_LOG).split("\t")
+    result = "failed"
+    try:
+        last = None
+        while (state := queue("state", "mac", ticket, pid, job_id)).split("\t")[0] != "0":
+            if state != last:
+                log("queued:", state.replace("\t", " ahead: "))
+                last = state
+            time.sleep(5)
+        yield
+        result = "passed"
+    except Cancelled:
+        result = "cancelled"
+        raise
+    finally:
+        try:
+            queue("release", "mac", ticket, pid, job_id, result)
+        except GiveUp as e:
+            # The queue drops a ticket whose process ended, so this can't block anyone for long.
+            log(str(e))
 
 
 class Repo:
@@ -127,8 +177,31 @@ def sandbox(work, args, network=False, extra_env=()):
            "CARGO_HOME": cargo, "RUSTUP_HOME": os.path.join(HOME, ".rustup"), "CARGO_TARGET_DIR": target,
            "CARGO_BUILD_JOBS": "4", "CARGO_NET_GIT_FETCH_WITH_CLI": "true", "GIT_TERMINAL_PROMPT": "0",
            "GIT_CONFIG_GLOBAL": "/dev/null", "LANG": "en_US.UTF-8", **dict(extra_env)}
-    return subprocess.run(["sandbox-exec", "-p", "".join(rules), "nice", *args], cwd=work, env=env,
-                          capture_output=True, text=True, errors="replace", timeout=3600)
+    # The output goes to the build log as it comes, where the queue shows it.
+    started = time.time()
+    with open(BUILD_LOG, "a") as out:
+        print("+", *args, file=out, flush=True)
+        begin = out.tell()
+        quiet = args[:2] == ["cargo", "metadata"]
+        process = subprocess.Popen(["sandbox-exec", "-p", "".join(rules), "nice", *args], cwd=work, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL if quiet else out,
+                                   stderr=out, start_new_session=True)
+        try:
+            code = process.wait(timeout=3600)
+        except BaseException:
+            # The whole group: cargo's compilers would go on without it.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
+    with open(BUILD_LOG, errors="replace") as f:
+        f.seek(begin)
+        output = f.read()
+    if args[:2] == ["cargo", "update"]:  # allowed to fail, so not a result
+        return subprocess.CompletedProcess(args, code, output, "")
+    with open(BUILD_LOG, "a") as out:
+        print("PASS" if code == 0 else "FAIL", " ".join(args), f"{time.time() - started:.0f}s", file=out)
+    return subprocess.CompletedProcess(args, code, output, "")
 
 
 def ask_claude(repo, prompt):
@@ -407,7 +480,8 @@ def port_and_publish(app, tag, sig, meta, head, overrides, dry_run):
     prepare.build_libs(libs, built)
     crates = {c for lib in libs.values() for c in prepare.manifest_uses(repo.work, *lib["branch"].split(":"))}
     save_change(repo, repo.out("diff", tag, "HEAD", "--", ".", ":!Cargo.lock"))
-    verify(app, repo, allowed, os.path.join(built, "libs"), sorted(crates))
+    with build_turn(f"craft fix {app} {tag}"):
+        verify(app, repo, allowed, os.path.join(built, "libs"), sorted(crates))
     repo("add", "-u")
     if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
         repo("commit", "-qm", f"Web patch: lock file for {tag}")
@@ -471,6 +545,7 @@ def start_build(apps):
 
 def cmd_run(a):
     os.makedirs(STATE, exist_ok=True)
+    signal.signal(signal.SIGTERM, cancel)
     lock = open(os.path.join(STATE, "lock"), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -514,11 +589,14 @@ def cmd_install(_):
     script = os.path.join(STATE, "autofix.py")
     for name in ("autofix.py", "prepare.py"):
         shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(STATE, name))
+    environment = {"PATH": f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
+    if QUEUE:
+        environment["CRAFT_AUTOFIX_QUEUE"] = QUEUE
     with open(PLIST, "wb") as f:
         plistlib.dump({"Label": LABEL, "ProgramArguments": [sys.executable, "-I", script, "run"],
                        "StartInterval": 3 * 3600, "RunAtLoad": True, "ProcessType": "Background",
                        "StandardOutPath": os.path.join(STATE, "log"), "StandardErrorPath": os.path.join(STATE, "log"),
-                       "EnvironmentVariables": {"PATH": f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}}, f)
+                       "EnvironmentVariables": environment}, f)
     run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
     run(["launchctl", "bootstrap", f"gui/{os.getuid()}", PLIST])
     print("installed:", PLIST)
@@ -543,7 +621,11 @@ def main():
     a = ap.parse_args()
     if getattr(a, "ref", None) and not a.dry_run:
         ap.error("--ref needs --dry-run")
-    a.fn(a)
+    try:
+        a.fn(a)
+    except Cancelled:
+        log("stopped")
+        sys.exit(143)
 
 
 if __name__ == "__main__":
