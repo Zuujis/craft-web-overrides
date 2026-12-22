@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 20:22 UTC.
+Last run 2026-12-22 20:27 UTC.
 
 | App | Result |
 | --- | --- |
@@ -13,7 +13,7 @@ Last run 2026-12-22 20:22 UTC.
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
 | photocraft | built photocraft-0.24.6-z77ed04dc |
 | soundcraft | built soundcraft-0.21.0-ze86a3d69 |
-| vectorcraft | failed: our fixes don't work: survives_refresh, survives_crash, second_tab, keeps_older_copies; serving storytold's release |
+| vectorcraft | built vectorcraft-0.27.0-z2f2888f2 |
 | wordcraft | built wordcraft-0.21.0-zc262411d |
 
 ## Served
@@ -27,4 +27,5 @@ Last run 2026-12-22 20:22 UTC.
 - **pdfcraft** 0.23.2-z75b8a23a ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a)): patches/pdfcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0
 - **photocraft** 0.24.6-z77ed04dc ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.24.6-z77ed04dc)): rules/photocraft.toml; rules/photocraft-snippets.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **soundcraft** 0.21.0-ze86a3d69 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-ze86a3d69)): rules/soundcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
+- **vectorcraft** 0.27.0-z2f2888f2 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/vectorcraft-0.27.0-z2f2888f2)): patches/vectorcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0
 - **wordcraft** 0.21.0-zc262411d ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.21.0-zc262411d)): rules/wordcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
