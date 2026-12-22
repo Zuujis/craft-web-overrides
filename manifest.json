@@ -169,8 +169,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-ze86a3d69",
-    "sha256": "cdf0c87ff7713cefa14516dbd6508528d8312b60d4c5ffc66bd6f177249fd083",
-    "source": "417a7f674ea160bf52c80dc2d2edbe7c04ff9042",
+    "sha256": "a0a994dc99aa113aa3da7f2dd42b9e43b41dbe10ab175f527220c38f688b2f8e",
+    "source": "e61df409dbe63a947dd3be5cfaacb5e82985fe34",
     "upstream_tag": "v0.21.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/soundcraft-0.21.0-ze86a3d69/soundcraft-web-0.21.0.zip",
     "version": "0.21.0"
