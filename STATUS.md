@@ -1,10 +1,10 @@
 # Status
 
-Last run 2026-12-22 20:00 UTC.
+Last run 2026-12-22 20:02 UTC.
 
 | App | Result |
 | --- | --- |
-| cadcraft | built cadcraft-0.22.1-z186e1af1 |
+| cadcraft | failed: our fixes don't work: forgotten_after_save; still serving 0.22.1-z186e1af1 |
 | deckcraft | built deckcraft-0.20.0-z98482947 |
 | designcraft | built designcraft-0.23.0-zd2ccb75f |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
