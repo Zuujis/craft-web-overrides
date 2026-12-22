@@ -89,8 +89,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-zace19cb9",
-    "sha256": "52b9a2a1d463505b342afc7176fa12d8f6756e730eafc2c2e485faa8d2af107d",
-    "source": "d0289f393e5be9a4455f153de4d4a2942ebf4dcf",
+    "sha256": "57f81866dbd9a0a699d8f632dfe9b34aa5f41cb2e4f3e203e26daaa5d3d470c9",
+    "source": "715d0ff263a2c540e21eb6964460a6ebb3ae28cb",
     "upstream_tag": "v0.21.1",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/filmcraft-0.21.1-zace19cb9/filmcraft-web-0.21.1.zip",
     "version": "0.21.1"
