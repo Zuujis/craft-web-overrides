@@ -189,6 +189,11 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends "${packages[@]}"
 
+      # Compiling and linking the tests of a big app takes a lot of memory too.
+      - name: Add swap
+        if: steps.prepare.outputs.build == 'true'
+        uses: storytold/craft-common-actions/actions/add-swap@c426c7b701cecfd98f44f072ad39835d692f2cf6
+
       - name: Test
         if: steps.prepare.outputs.build == 'true'
         run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test
