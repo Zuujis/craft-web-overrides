@@ -4,6 +4,9 @@
     tools/publish.py <results dir> [app...]     (each app's prepare result.json and zip in <results dir>/result-<app>/;
                                                  with app names, only those are touched)
 
+When TESTS_DIR is set, a built app is published only if <TESTS_DIR>/tests-<app>/tests.json (tools/test_patch.py) says
+that its tests passed.
+
 For an app built in this run: a release `<app>-<version>-z<id>` with the zip, and its manifest entry.
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
 the mirror goes back to storytold's own zip. So does an app whose prepare or build failed: the newest release
@@ -127,16 +130,35 @@ def notes(r):
     return "\n".join(lines)
 
 
-def app_dir(results_dir, app):
-    """Where the app's result-<app> artifact landed: download-artifact unpacks a lone matching artifact
-    straight into <results dir> instead of <results dir>/result-<app>/."""
-    own = os.path.join(results_dir, f"result-{app}")
+def app_dir(results_dir, app, kind="result"):
+    """Where the app's <kind>-<app> artifact landed: download-artifact unpacks a lone matching artifact
+    straight into <results dir> instead of <results dir>/<kind>-<app>/. It holds a <kind>.json."""
+    own = os.path.join(results_dir, f"{kind}-{app}")
     if os.path.isdir(own):
         return own
-    lone = os.path.join(results_dir, "result.json")
+    lone = os.path.join(results_dir, f"{kind}.json")
     if os.path.exists(lone) and json.load(open(lone)).get("app") == app:
         return results_dir
     return own
+
+
+def test_problem(app, ident):
+    """Why the app's tests keep it from being published; None when they passed. The job that wrote tests.json ran
+    other people's code, so only names that look like tests are repeated."""
+    if "TESTS_DIR" not in os.environ:
+        return None
+    path = os.path.join(app_dir(os.environ["TESTS_DIR"], app, "tests"), "tests.json")
+    if not os.path.exists(path):
+        return "the tests did not finish (see the run log)"
+    with open(path) as f:
+        tests = json.load(f)
+    if tests.get("app") != app or tests.get("id") != ident:
+        return "the tests were of another build"
+    if tests.get("passed") is True:
+        return None
+    names = [name for name in tests.get("failed", []) if re.fullmatch(r"[\w:]{1,200}", str(name))]
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return f"tests failed: {', '.join(names[:3])}{more}" if names else "the tests did not build or run (see the run log)"
 
 
 def old_status():
@@ -196,6 +218,11 @@ def main():
         if len(zips) != 1:
             manifest.pop(app, None)
             status.append((app, f"failed: build gave {len(zips)} zips; serving storytold's release"))
+            continue
+        problem = test_problem(app, r["id"])
+        if problem:
+            manifest.pop(app, None)
+            status.append((app, f"failed: {problem}; serving storytold's release"))
             continue
         tag = f"{app}-{r['version']}-z{r['id']}"
         url, page = release(tag, zips[0], f"{app} {r['version']} + {len(r['applied'])} patch(es)", notes(r))

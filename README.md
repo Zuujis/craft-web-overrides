@@ -32,13 +32,16 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 3. The app is built the way storytold's release workflow builds it ([`tools/build.sh`](tools/build.sh):
    `packaging/web/package.sh` with the app's pinned Rust, translations and fonts, and the same Trunk), only when its release tag or patch commits changed.
    [`tools/check_imports.py`](tools/check_imports.py) then checks that every script the app loads is in the zip.
-4. [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
+   Beside the build, [`tools/test_patch.py`](tools/test_patch.py) runs the tests of the library crates the patches
+   touch. A test that also fails on storytold's release without the patch is ignored.
+4. When both passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
    URL and SHA-256 in `manifest.json`, and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
-6. [`tools/autofix.py`](tools/autofix.py) (on a Mac, every 3 hours) ports the patch of an app that `STATUS.md` marks
-   as failed: a three-way merge first, Claude for the conflicts that are left, then the app's own checks and tests in
-   a sandbox. It pushes the new patch file here and starts that app's build. An app that is still failing after 3 days
+6. [`tools/autofix.py`](tools/autofix.py) (on a Mac, every hour) edits the patch of an app that `STATUS.md` marks as
+   failed: Claude resolves the conflicts that git can't, or fixes the errors in the failed run's log. It compiles
+   nothing. It pushes the new patch file here and starts that app's build, which tests it again, at most three times
+   per release. An app that is still failing after 3 days
    fails the daily run ([`tools/overdue.py`](tools/overdue.py)), which is when GitHub sends an email.
 
 ## Adding a fix

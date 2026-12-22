@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""Ports a patch that stopped applying to the newest storytold release, and publishes the port.
+"""Edits a patch that no longer works on the newest storytold release. GitHub does all the building and testing.
 
-    tools/autofix.py install          copy this file aside and run it every 3 hours (macOS LaunchAgent)
+    tools/autofix.py install          copy this file aside and run it every hour (macOS LaunchAgent)
     tools/autofix.py uninstall
     tools/autofix.py run [--app APP] [--dry-run] [--ref COMMIT]
 
-`run` reads STATUS.md on GitHub. With nothing failed it does nothing and costs nothing. For a failed app it applies
-the patch files to the release with a three-way merge, which resolves most changes by itself; Claude is called only
-to resolve the conflicts that are left, or to fix what then doesn't build or pass its tests. The result replaces the
-patch file on GitHub, and a build of that app is started. The same inputs are tried at most TRIES times (a try can be
-cut short by sleep, a restart or a lost connection); then it is reported once and left for a person.
+`run` reads STATUS.md on GitHub. With nothing failed it does nothing and costs nothing, and while a build is waiting
+or running it leaves everything alone. For a failed app it does one of these, then starts a build of that app:
+- the patch no longer applies: it is moved to the release with a three-way merge, and Claude resolves what is left;
+- the build or the tests failed: Claude gets that run's error log and edits the patch;
+- neither (a runner that stopped, a lost download): the build is only started again.
+Nothing is compiled or run here. After TRIES tries for one release it is reported once and left for a person.
 
-This handles other people's code, so:
+This handles other people's code and logs, so:
 - Claude may only read and edit files in the checkout: no shell, no network, no project settings.
-- Every cargo command runs in a macOS sandbox that hides the home folder and other volumes; only fetching has
-  a network. Git's own folder is kept outside the checkout, where neither can write it.
-- A change to a file that neither the patch nor a compiler error names is refused.
-- Nothing from this repository is executed: overrides.json, STATUS.md and the patches are read as data. `install`
-  copies this file and prepare.py, so a later push here changes nothing that runs until `install` is run again.
-- When this Mac has a shared build queue (CRAFT_AUTOFIX_QUEUE names the folder holding its scripts), builds take a
-  turn in it: they are listed there with their output, wait for other builds, and can be cancelled there.
+- A change to a file that neither the patch nor an error message names is refused.
+- Nothing from this repository or from a build is executed: overrides.json, STATUS.md, the patches and the error logs
+  are read as data. `install` copies this file and prepare.py, so a later push here changes nothing that runs until
+  `install` is run again. Git's own folder is kept outside the checkout, where Claude can't write it.
+- A changed patch is published only after GitHub built it and its tests passed (tools/test_patch.py).
 - Pushing uses the GitHub account in VPS Manager, which keeps the token; it is never written to a file or a log.
 """
-import argparse, contextlib, fcntl, hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request
+import argparse, fcntl, hashlib, json, os, plistlib, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import prepare  # noqa: E402
@@ -36,31 +35,17 @@ HOME = os.path.expanduser("~")
 STATE = os.path.join(HOME, ".local/share/craft-autofix")
 LABEL = "com.zuujis.craft-autofix"
 PLIST = os.path.join(HOME, "Library/LaunchAgents", LABEL + ".plist")
-QUEUE = os.environ.get("CRAFT_AUTOFIX_QUEUE", "")
-BUILD_LOG = os.path.join(STATE, "build.log")
 MODEL = "sonnet"
-ROUNDS = 3
 TRIES = 3
 RETRY_HOURS = 5
-MIN_DISK_GB = 25
 APP = re.compile(r"[a-z]+")
 LIBRARY = re.compile(r"zuujis-craft/([a-z-]+):([A-Za-z0-9._/-]+)")
-FORK_URL = re.compile(r"github\.com/zuujis-craft/([A-Za-z0-9_.-]+?)(?:\.git)?(?=[\"?#/\s]|$)", re.M)
 # Files that run code at build time: never edited unless the patch itself does.
 SENSITIVE = re.compile(r"(^|/)(build\.rs|rust-toolchain(\.toml)?|\.cargo/.*|packaging/.*|\.git.*)$")
 
 
 class GiveUp(Exception):
     pass
-
-
-class Cancelled(BaseException):
-    """Someone stopped this run (the queue's cancel button, or a shutdown)."""
-
-
-def cancel(*_):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the clean-up must not be cut short
-    raise Cancelled()
 
 
 def log(*words):
@@ -78,43 +63,6 @@ def run(args, check=True, **kw):
     if check and r.returncode != 0:
         raise GiveUp(f"{' '.join(args[:6])} failed: {(r.stderr or r.stdout)[-600:]}")
     return r
-
-
-def queue(*args):
-    script = '. "$ROOT/scripts/site.d/lib.sh" && queue_py "$@"'
-    env = {**os.environ, "ROOT": QUEUE}
-    return run(["/bin/bash", "-c", script, "queue", *args], env=env).stdout.strip()
-
-
-@contextlib.contextmanager
-def build_turn(job):
-    """Holds this Mac's turn in the shared build queue. Without a queue it does nothing; one that is named but can't
-    be joined stops the build, so that it never runs unseen beside another."""
-    open(BUILD_LOG, "w").close()
-    if not QUEUE:
-        yield
-        return
-    pid = str(os.getpid())
-    ticket, job_id = queue("take", "mac", pid, "owner", job, BUILD_LOG).split("\t")
-    result = "failed"
-    try:
-        last = None
-        while (state := queue("state", "mac", ticket, pid, job_id)).split("\t")[0] != "0":
-            if state != last:
-                log("queued:", state.replace("\t", " ahead: "))
-                last = state
-            time.sleep(5)
-        yield
-        result = "passed"
-    except Cancelled:
-        result = "cancelled"
-        raise
-    finally:
-        try:
-            queue("release", "mac", ticket, pid, job_id, result)
-        except GiveUp as e:
-            # The queue drops a ticket whose process ended, so this can't block anyone for long.
-            log(str(e))
 
 
 class Repo:
@@ -154,56 +102,6 @@ class Repo:
         return {line[3:] for line in lines if len(line) > 3}
 
 
-def sandbox(work, args, network=False, extra_env=()):
-    """Runs cargo (and so other people's build scripts) with the home folder and other volumes hidden."""
-    cargo, home, tmp, target = (os.path.join(STATE, n) for n in ("cargo", "home", "tmp", "target"))
-    for folder in (cargo, home, tmp, target):
-        os.makedirs(folder, exist_ok=True)
-    q = json.dumps
-    rules = ["(version 1)", "(allow default)"]
-    if not network:
-        rules += ["(deny network*)", '(allow network* (local ip "localhost:*") (remote ip "localhost:*"))']
-    rules += [
-        f'(deny file-read* (subpath {q(HOME)}) (subpath "/Volumes"))',
-        "(allow file-read-metadata)",
-        "(allow file-read* " + " ".join(f"(subpath {q(p)})" for p in
-                                        (os.path.join(HOME, ".rustup"), os.path.join(HOME, ".cargo/bin"), STATE)) + ")",
-        "(deny file-write*)",
-        "(allow file-write* " + " ".join(f"(subpath {q(p)})" for p in
-                                         (work, cargo, home, tmp, target, "/dev", "/private/var/folders")) + ")",
-        f'(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
-    ]
-    env = {"PATH": f"{HOME}/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TMPDIR": tmp,
-           "CARGO_HOME": cargo, "RUSTUP_HOME": os.path.join(HOME, ".rustup"), "CARGO_TARGET_DIR": target,
-           "CARGO_BUILD_JOBS": "4", "CARGO_NET_GIT_FETCH_WITH_CLI": "true", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_CONFIG_GLOBAL": "/dev/null", "LANG": "en_US.UTF-8", **dict(extra_env)}
-    # The output goes to the build log as it comes, where the queue shows it.
-    started = time.time()
-    with open(BUILD_LOG, "a") as out:
-        print("+", *args, file=out, flush=True)
-        begin = out.tell()
-        quiet = args[:2] == ["cargo", "metadata"]
-        process = subprocess.Popen(["sandbox-exec", "-p", "".join(rules), "nice", *args], cwd=work, env=env,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL if quiet else out,
-                                   stderr=out, start_new_session=True)
-        try:
-            code = process.wait(timeout=3600)
-        except BaseException:
-            # The whole group: cargo's compilers would go on without it.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            raise
-    with open(BUILD_LOG, errors="replace") as f:
-        f.seek(begin)
-        output = f.read()
-    if args[:2] == ["cargo", "update"]:  # allowed to fail, so not a result
-        return subprocess.CompletedProcess(args, code, output, "")
-    with open(BUILD_LOG, "a") as out:
-        print("PASS" if code == 0 else "FAIL", " ".join(args), f"{time.time() - started:.0f}s", file=out)
-    return subprocess.CompletedProcess(args, code, output, "")
-
-
 def ask_claude(repo, prompt):
     claude = shutil.which("claude") or os.path.join(HOME, ".local/bin/claude")
     r = subprocess.run(
@@ -229,7 +127,8 @@ def guarded(repo, prompt, allowed):
 
 
 def resolve(repo, what, change, allowed):
-    """Resolves the conflicts `git apply --3way` left; `change` is the patch being applied."""
+    """Resolves the conflicts `git apply --3way` left; `change` is the patch being applied. True when they were only
+    ones that prepare.py resolves too."""
     if not repo.out("diff", "--name-only", "--diff-filter=U"):
         raise GiveUp(f"{what}: git stopped without a conflict to resolve")
     conflicted = set(prepare.resolve_manifests(repo, repo.work))
@@ -243,6 +142,7 @@ def resolve(repo, what, change, allowed):
             if os.path.exists(path) and re.search(r"^(<{7}|>{7}) ", open(path, errors="replace").read(), re.M):
                 raise GiveUp(f"conflict markers left in {name}")
     repo("add", "-A")
+    return not conflicted
 
 
 def save_change(repo, text):
@@ -252,12 +152,14 @@ def save_change(repo, text):
 
 
 def apply(repo, path, what, allowed):
-    """Applies one patch file and commits it."""
+    """Applies one patch file and commits it. False when prepare.py could not have done it by itself."""
     allowed |= {row.split("\t")[2] for row in repo.out("apply", "--numstat", path).splitlines()}
+    clean = True
     if repo("apply", "--3way", "--index", path, check=False).returncode != 0:
-        resolve(repo, what, open(path).read(), allowed)
+        clean = resolve(repo, what, open(path).read(), allowed)
     if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
         repo("commit", "-qm", f"Override: {os.path.basename(path)}")
+    return clean
 
 
 def as_patch(repo, base):
@@ -275,33 +177,19 @@ def latest_release(app):
     return tag
 
 
-def fork_config(work, libs):
-    """Git settings that point cargo at the library overrides prepare.build_libs made in `libs`: the addresses the
-    apps name don't exist on GitHub."""
-    files = [os.path.join(work, n) for n in ("Cargo.toml", "Cargo.lock")]
-    text = "".join(open(f).read() for f in files if os.path.exists(f))
-    missing = [name for name in set(FORK_URL.findall(text)) if not os.path.isdir(os.path.join(libs, name))]
-    if missing:
-        raise GiveUp(f"no library override for {', '.join(sorted(missing))}")
-    pairs = [(f"url.file://{os.path.join(libs, name)}.insteadOf", f"https://github.com/zuujis-craft/{name}{suffix}")
-             for name in sorted(os.listdir(libs)) for suffix in ("", ".git")]
-    env = {"GIT_CONFIG_COUNT": str(len(pairs))}
-    for i, (key, value) in enumerate(pairs):
-        env.update({f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value})
-    return env
-
-
 def port(app, tag, patches, root):
-    """A checkout of `tag` with the patches applied; returns it, and the files they touch."""
+    """A checkout of `tag` with the patches applied; returns it, the files they touch, and whether they
+    all applied without Claude."""
     repo = Repo(os.path.join(STATE, "src", app), f"{UPSTREAM}/{app}.git")
     repo.reset("HEAD")
     repo("fetch", "-q", "--tags", "origin", "main")
     repo.reset(tag)
     allowed = {"Cargo.toml", "Cargo.lock"}
+    clean = True
     for patch in patches:
-        apply(repo, patch_path(root, patch["patch"]),
-              f"A patch ({patch.get('why', '')[:600]}) is being ported to {app} {tag}.", allowed)
-    return repo, allowed
+        clean &= apply(repo, patch_path(root, patch["patch"]),
+                       f"A patch ({patch.get('why', '')[:600]}) is being ported to {app} {tag}.", allowed)
+    return repo, allowed, clean
 
 
 def patch_path(root, name):
@@ -345,56 +233,6 @@ def update_libs(repo, libs, tag, root):
     return changed
 
 
-def verify(app, repo, allowed, libs, crates):
-    """Fetch, then build for the web and test the crates the patch touches, offline; Claude fixes errors."""
-    extra = fork_config(repo.work, libs)
-    packages = set()
-    for name in allowed:
-        parts = name.split("/")
-        if len(parts) > 2 and parts[0] == "crates" and name.endswith(".rs"):
-            toml = os.path.join(repo.work, parts[0], parts[1], "Cargo.toml")
-            found = re.search(r'^name *= *"([\w-]+)"', open(toml).read(), re.M) if os.path.exists(toml) else None
-            if found:
-                packages.add(found[1])
-    pin = next((p for p in ("rust-toolchain.toml", "rust-toolchain") if os.path.exists(os.path.join(repo.work, p))), None)
-    if pin:
-        channel = re.search(r'(?:channel *= *")?(\d+\.\d+(?:\.\d+)?|stable|nightly-\d{4}-\d\d-\d\d)', open(os.path.join(repo.work, pin)).read())
-        if channel:
-            run(["rustup", "toolchain", "install", channel[1], "--profile", "minimal", "--target", "wasm32-unknown-unknown"])
-    steps = [["cargo", "check", "--offline", "--target", "wasm32-unknown-unknown", "-p", f"{app}-web"]]
-    if packages:
-        steps.append(["cargo", "test", "--offline", *[a for p in sorted(packages) for a in ("-p", p)]])
-    for attempt in range(ROUNDS + 1):
-        for name in crates:
-            # Not in the lock yet: cargo metadata adds it.
-            sandbox(repo.work, ["cargo", "update", "-p", name], network=True, extra_env=extra)
-        failed = None
-        fetched = sandbox(repo.work, ["cargo", "metadata", "--format-version", "1"], network=True, extra_env=extra)
-        if fetched.returncode != 0:
-            failed = fetched
-        for step in steps if not failed else []:
-            log(app, " ".join(step))
-            r = sandbox(repo.work, step, extra_env=extra)
-            if r.returncode != 0:
-                failed = r
-                break
-        if not failed:
-            return
-        output = (failed.stderr + "\n" + failed.stdout)
-        if attempt == ROUNDS:
-            raise GiveUp(f"still doesn't build after {ROUNDS} tries:\n{output[-1500:]}")
-        named = {n for n in re.findall(r"(?:-->|panicked at) ([\w./-]+\.rs):", output) if not SENSITIVE.search(n)}
-        os.makedirs(os.path.join(repo.work, ".autofix"), exist_ok=True)
-        with open(os.path.join(repo.work, ".autofix/errors.log"), "w") as f:
-            f.write(output[-40000:])
-        guarded(repo, f"A patch was just ported to a new release of {app} and it doesn't build or pass its tests.\n"
-                      "The output is in .autofix/errors.log and the patch in .autofix/change.diff. Fix the errors.",
-                allowed | named)
-        repo("add", "-u")
-        if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
-            repo("commit", "-qm", f"Web patch: fit {app}'s new release")
-
-
 def signature(app, tag, patches, libs, root):
     digests = [hashlib.sha256(open(patch_path(root, item["patch"]), "rb").read()).hexdigest()
                for item in [*patches, *libs.values()]]
@@ -402,38 +240,81 @@ def signature(app, tag, patches, libs, root):
     return hashlib.sha256(json.dumps([app, tag, digests, bases]).encode()).hexdigest()[:10]
 
 
-def build_again(app, tag, tried):
-    """The patch is on this release already and the app is still marked failed. True once, 4 hours after the push: a
-    build can fail for reasons of its own (a lost download, a runner that stopped). After that it needs a person."""
-    published = tried[f"published:{app}:{tag}"]
-    if time.time() - published["at"] < 4 * 3600 or published["builds"] > 2:
-        return False
-    published["at"] = time.time()
-    published["builds"] += 1
-    if published["builds"] > 2:
-        notify(f"{app}: needs a person. The patch is already on {tag} and the build still fails.")
-    save_tried(tried)
-    return published["builds"] == 2
-
-
 def may_try(app, tag, sig, tried):
-    """False when these inputs were tried too often or too recently."""
-    last = tried.get(sig, {"tries": 0, "at": 0})
-    if time.time() - last["at"] < RETRY_HOURS * 3600:
+    """False when this release was tried too often, or the last try failed here not long ago. A patch that someone
+    else changed starts over."""
+    key = f"{app}:{tag}"
+    last = tried.get(key)
+    if not last or last["sig"] != sig:
+        last = {"sig": sig, "tries": 0, "at": 0}
+    if last.get("error") and time.time() - last["at"] < RETRY_HOURS * 3600:
         return False
     if last["tries"] >= TRIES:
         if not last.get("reported"):
-            notify(f"{app}: needs a person. {last.get('error') or 'Every try was cut short.'} Log: ~/.local/share/craft-autofix/log")
+            notify(f"{app}: needs a person after {TRIES} tries on {tag}. {last.get('error') or 'See STATUS.md on GitHub.'}")
             last["reported"] = True
+            tried[key] = last
             save_tried(tried)
         return False
-    tried[sig] = {"tries": last["tries"] + 1, "at": time.time()}
+    tried[key] = {"sig": sig, "tries": last["tries"] + 1, "at": time.time()}
     save_tried(tried)
     return True
 
 
+def get_json(path):
+    with urllib.request.urlopen(f"{API}/{path}", timeout=60) as r:
+        return json.load(r)
+
+
+def build_waiting():
+    """A build is waiting or running, so STATUS.md is about to change."""
+    runs = get_json("actions/workflows/build.yml/runs?per_page=10")["workflow_runs"]
+    return any(r["status"] != "completed" for r in runs)
+
+
+def error_logs(app, tag, meta, ref):
+    """What the build and the tests of this patch on this release printed when they failed; empty when they didn't."""
+    logs = []
+    for step in ("build", "test"):
+        name = f"{step}-errors-{app}"
+        found = [a for a in get_json(f"actions/artifacts?name={name}&per_page=1")["artifacts"] if not a["expired"]]
+        if not found or found[0]["size_in_bytes"] > 5_000_000:
+            continue
+        origin = found[0]["workflow_run"]
+        same = meta("diff", "--quiet", origin["head_sha"], ref, "--", "overrides.json", "patches", check=False)
+        if same.returncode != 0:
+            continue
+        with tempfile.TemporaryDirectory(dir=STATE) as folder:
+            run([MANAGER, "--cli", "gh", "run", "download", str(origin["id"]), "-R", REPO, "-n", name, "-D", folder], cwd=folder)
+            with open(os.path.join(folder, "result.json")) as f:
+                if json.load(f).get("tag") != tag:
+                    continue
+            with open(os.path.join(folder, "errors.log"), errors="replace") as f:
+                text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", f.read())
+        logs.append(f"===== {step} =====\n{text[-60000:]}")
+    return "\n".join(logs)
+
+
+def fix_errors(app, tag, repo, allowed, output):
+    """Claude edits the patched checkout so that GitHub's errors go away."""
+    save_change(repo, repo.out("diff", tag, "HEAD", "--", ".", ":!Cargo.lock"))
+    with open(os.path.join(repo.work, ".autofix/errors.log"), "w") as f:
+        f.write(output)
+    named = {n for n in re.findall(r"(?:-->|panicked at) ([\w./-]+\.rs):", output) if not SENSITIVE.search(n)}
+    guarded(repo, f"A patch to {app} {tag} doesn't build or pass its tests.\n"
+                  "The output is in .autofix/errors.log and the patch in .autofix/change.diff. Fix the errors that the "
+                  "patch causes. You can't compile here, so check every name and signature you use in the source.\n"
+                  "Leave tests listed as failing without the patch too. If the errors have nothing to do with the code "
+                  "(a lost connection, a full disk), change nothing.", allowed | named)
+    repo("add", "-u")
+    if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
+        repo("commit", "-qm", f"Web patch: fit {app}'s new release")
+        return
+    log(f"{app}: nothing to change for these errors")
+
+
 def fix(app, meta, head, overrides, tried, dry_run):
-    """Ports the app's patches to its newest release and pushes them. True when a build should be started."""
+    """Edits the app's patches for its newest release and pushes them. True when a build should be started."""
     if not APP.fullmatch(app) or app not in overrides["apps"]:
         return False
     patches = overrides["apps"][app]["patches"]
@@ -443,53 +324,44 @@ def fix(app, meta, head, overrides, tried, dry_run):
     if not all(LIBRARY.fullmatch(lib["branch"]) for lib in libs.values()):
         raise GiveUp("overrides.json names a library in an unexpected way")
     tag = latest_release(app)
-    sig = signature(app, tag, patches, libs, meta.work)
-    if not dry_run and f"published:{app}:{tag}" in tried:
-        return build_again(app, tag, tried)
-    if not dry_run and not may_try(app, tag, sig, tried):
+    if not dry_run and not may_try(app, tag, signature(app, tag, patches, libs, meta.work), tried):
         return False
     try:
-        port_and_publish(app, tag, sig, meta, head, overrides, dry_run)
-    except (GiveUp, SystemExit, OSError, subprocess.TimeoutExpired) as e:
+        edit_and_publish(app, tag, meta, head, overrides, dry_run)
+    except (GiveUp, SystemExit, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         log(app, tag, str(e))
         if dry_run:
             raise
-        tried[sig]["error"] = str(e).splitlines()[0][:150]
+        tried[f"{app}:{tag}"]["error"] = (str(e).splitlines() or ["unknown error"])[0][:150]
         save_tried(tried)
         return False
     if dry_run:
         return False
-    tried[f"published:{app}:{tag}"] = {"at": time.time(), "builds": 1}
+    # What was just pushed counts as the same patch: its tries go on.
+    entry = overrides["apps"][app]["patches"]
+    tried[f"{app}:{tag}"]["sig"] = signature(app, tag, entry, overrides.get("libs", {}), meta.work)
     save_tried(tried)
     return True
 
 
-def port_and_publish(app, tag, sig, meta, head, overrides, dry_run):
+def edit_and_publish(app, tag, meta, head, overrides, dry_run):
     patches = overrides["apps"][app]["patches"]
     libs = overrides.get("libs", {})
-    repo, allowed = port(app, tag, patches, meta.work)
+    output = error_logs(app, tag, meta, head)
+    repo, allowed, clean = port(app, tag, patches, meta.work)
     if repo.out("rev-parse", "HEAD") == repo.out("rev-parse", f"{tag}^{{commit}}"):
         raise GiveUp(f"{app} {tag} already has the patch: drop it from overrides.json")
+    before = repo.out("rev-parse", "HEAD")
     files = update_libs(repo, libs, tag, meta.work)
-    for name, text in files.items():
-        with open(patch_path(meta.work, name), "w") as f:
-            f.write(text)
-    built = os.path.join(STATE, "libs-built")
-    shutil.rmtree(built, ignore_errors=True)
-    prepare.ROOT = os.path.realpath(meta.work)
-    prepare.build_libs(libs, built)
-    crates = {c for lib in libs.values() for c in prepare.manifest_uses(repo.work, *lib["branch"].split(":"))}
-    save_change(repo, repo.out("diff", tag, "HEAD", "--", ".", ":!Cargo.lock"))
-    with build_turn(f"craft fix {app} {tag}"):
-        verify(app, repo, allowed, os.path.join(built, "libs"), sorted(crates))
-    repo("add", "-u")
-    if repo("diff", "--cached", "--quiet", check=False).returncode == 1:
-        repo("commit", "-qm", f"Web patch: lock file for {tag}")
-    files[patches[0]["patch"]] = as_patch(repo, tag)
-    if len(patches) > 1:
-        # One file from now on.
-        why = " ".join(p.get("why", "") for p in patches)
-        overrides["apps"][app]["patches"] = [{"patch": patches[0]["patch"], "why": why}]
+    # A library that has to move explains the errors by itself.
+    if output and not files:
+        fix_errors(app, tag, repo, allowed, output)
+    if not clean or repo.out("rev-parse", "HEAD") != before:
+        files[patches[0]["patch"]] = as_patch(repo, tag)
+        if len(patches) > 1:
+            # One file from now on.
+            why = " ".join(p.get("why", "") for p in patches)
+            overrides["apps"][app]["patches"] = [{"patch": patches[0]["patch"], "why": why}]
     if dry_run:
         out = os.path.join(STATE, "dry-run")
         shutil.rmtree(out, ignore_errors=True)
@@ -497,7 +369,10 @@ def port_and_publish(app, tag, sig, meta, head, overrides, dry_run):
             os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
             with open(os.path.join(out, name), "w") as f:
                 f.write(text)
-        log(f"{app} {tag}: ported and verified; nothing pushed. The new files are in {out}")
+        log(f"{app} {tag}: nothing pushed. {f'The new files are in {out}' if files else 'The patch needs no change'}")
+        return
+    if not files:
+        log(f"{app} {tag}: the patch needs no change; only building again")
         return
     publish(meta, head, app, tag, overrides, files)
 
@@ -528,8 +403,7 @@ def save_tried(tried):
 
 def red_without_failed_app(tried, dry_run):
     """A run can fail without any app failing (disk, network, publishing): say so once."""
-    with urllib.request.urlopen(f"{API}/actions/workflows/build.yml/runs?status=completed&per_page=1", timeout=60) as r:
-        runs = json.load(r).get("workflow_runs", [])
+    runs = get_json("actions/workflows/build.yml/runs?status=completed&per_page=1")["workflow_runs"]
     if not runs or runs[0]["conclusion"] != "failure" or f"run-{runs[0]['id']}" in tried:
         return
     notify(f"A build run failed and no app is marked failed. See {runs[0]['html_url']}")
@@ -545,7 +419,6 @@ def start_build(apps):
 
 def cmd_run(a):
     os.makedirs(STATE, exist_ok=True)
-    signal.signal(signal.SIGTERM, cancel)
     lock = open(os.path.join(STATE, "lock"), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -563,11 +436,10 @@ def cmd_run(a):
     if not failed:
         red_without_failed_app(tried, a.dry_run)
         return
+    if not a.dry_run and build_waiting():
+        return
     ported = []
     for app in failed:
-        if shutil.disk_usage(STATE).free < MIN_DISK_GB * 1e9:
-            notify(f"Not enough free disk to fix {app}")
-            break
         meta.reset(ref)
         try:
             if fix(app, meta, ref, json.loads(json.dumps(overrides)), tried, a.dry_run):
@@ -577,9 +449,6 @@ def cmd_run(a):
                 overrides = json.loads(meta.out("show", f"{ref}:overrides.json"))
         except (GiveUp, OSError) as e:
             log(app, str(e))
-        finally:
-            shutil.rmtree(os.path.join(STATE, "target"), ignore_errors=True)
-            shutil.rmtree(os.path.join(STATE, "libs-built"), ignore_errors=True)
     if ported:
         start_build(ported)
 
@@ -590,11 +459,9 @@ def cmd_install(_):
     for name in ("autofix.py", "prepare.py"):
         shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), os.path.join(STATE, name))
     environment = {"PATH": f"{HOME}/.local/bin:{HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
-    if QUEUE:
-        environment["CRAFT_AUTOFIX_QUEUE"] = QUEUE
     with open(PLIST, "wb") as f:
         plistlib.dump({"Label": LABEL, "ProgramArguments": [sys.executable, "-I", script, "run"],
-                       "StartInterval": 3 * 3600, "RunAtLoad": True, "ProcessType": "Background",
+                       "StartInterval": 3600, "RunAtLoad": True, "ProcessType": "Background",
                        "StandardOutPath": os.path.join(STATE, "log"), "StandardErrorPath": os.path.join(STATE, "log"),
                        "EnvironmentVariables": environment}, f)
     run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
@@ -621,11 +488,7 @@ def main():
     a = ap.parse_args()
     if getattr(a, "ref", None) and not a.dry_run:
         ap.error("--ref needs --dry-run")
-    try:
-        a.fn(a)
-    except Cancelled:
-        log("stopped")
-        sys.exit(143)
+    a.fn(a)
 
 
 if __name__ == "__main__":

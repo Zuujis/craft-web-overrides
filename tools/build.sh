@@ -2,14 +2,17 @@
 # Builds one prepared app's web zip the way storytold's release `web` job does.
 #
 #   tools/build.sh <app> <checkout prepared by prepare.py> <result dir>
+#   tools/build.sh <app> <checkout prepared by prepare.py> <result dir> test
 #
-# Needs git, trunk and rustup. The zip is copied into <result dir>.
+# Needs git, trunk and rustup. The zip is copied into <result dir>. With `test`, nothing is built for the web: the
+# crates the patch touches are tested with the same toolchain, translations, fonts and libraries (test_patch.py).
 set -euo pipefail
 
 app=$1
 tools=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$2" && pwd)
 out=$(cd "$3" && pwd)
+mode=${4:-build}
 deps=$(mktemp -d)
 trap 'rm -rf "$deps"' EXIT
 cd "$src"
@@ -104,6 +107,13 @@ if [ -n "${GITEA:-}" ] && [ -f Cargo.lock ]; then
     export GIT_CONFIG_COUNT=$n
     echo "$repo: from Gitea"
   done
+fi
+
+if [ "$mode" = test ]; then
+  # Panics still name their file and line without debug info, and the binaries fit the disk.
+  export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_STRIP=symbols
+  python3 -I "$tools/test_patch.py" run "$src" "$out"
+  exit
 fi
 
 # Fetch the dependencies first: trunk hides what it is downloading.
