@@ -8,7 +8,7 @@
 # starts and runs in a real browser (tools/start_check.py), and it passes every check of our fixes (tools/change_check.py).
 # Otherwise its last good version stays live.
 #
-# Checks for Safari run in WebKit, the engine Safari uses, on GitHub's Macs.
+# Checks for Safari run in WebKit, the engine Safari uses, in its Linux version.
 #
 # The original, build, test, start and changes jobs run other people's code, so they have read-only permissions and no token in their checkout.
 # Only the publish job can write, and it runs this repository's own code from main.
@@ -32,10 +32,7 @@ permissions:
 jobs:
   # Tries what our fixes are for on storytold's own release, before any of our code goes in.
   original:
-    # FilmCraft's fixes are for Safari, and macos-15 has the current one. When GitHub has no Mac free for 15 minutes it
-    # cancels the job: nothing is published then, and the daily run tries again. FilmCraft does not start on
-    # macos-15-intel, not even storytold's own.
-    runs-on: ${{ inputs.app == 'filmcraft' && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     permissions:
@@ -46,6 +43,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Get Safari's engine
+        if: inputs.app == 'filmcraft'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends gir1.2-webkit2-4.1 python3-gi xvfb libegl1 libgl1-mesa-dri
       - name: Check storytold's own release
         run: python3 -I tools/change_check.py original "$APP" "$RUNNER_TEMP/original"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -257,7 +259,7 @@ jobs:
   changes:
     needs: build
     if: ${{ !cancelled() }}
-    runs-on: ${{ inputs.app == 'filmcraft' && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     continue-on-error: true
     permissions:
@@ -273,6 +275,11 @@ jobs:
         with:
           name: result-${{ inputs.app }}
           path: ${{ runner.temp }}/built
+      - name: Get Safari's engine
+        if: inputs.app == 'filmcraft'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends gir1.2-webkit2-4.1 python3-gi xvfb libegl1 libgl1-mesa-dri
       - name: Check our fixes
         run: python3 -I tools/change_check.py patched "$APP" "$RUNNER_TEMP/built" "$RUNNER_TEMP/changes"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -51,7 +51,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    in a new document, and start again when the page is reloaded, with no crash. Pictures of each step are kept with the run.
    Last, [`tools/change_check.py`](tools/change_check.py) runs the same checks as in step 2 on the built app, and all of them must
    pass. Failing without the fix and passing with it is what shows that the fix works. Checks for Safari run in WebKit,
-   the engine Safari uses, on GitHub's Macs. Those have no WebGPU, so a shader fix is checked against WebKit's size limit instead.
+   the engine Safari uses, in its Linux version (WebKitGTK). That has no WebGPU, so a shader fix is checked against WebKit's size limit instead.
 4. When all of it passed, [`tools/publish.py`](tools/publish.py) publishes the zip as a release `<app>-<version>-z<id>`, records its
    URL and SHA-256 in `manifest.json` ([`tools/publish.sh`](tools/publish.sh) commits it), and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,

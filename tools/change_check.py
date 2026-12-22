@@ -14,8 +14,8 @@ runs every check. Writes <result dir>/original.json: {app, tag, passed, failed}.
 `patched` runs every check on our build, and tools/publish.py publishes it only when all of them passed. A check that fails
 is tried once more. Writes <result dir>/changes.json: {app, id, sha256, passed, failed}.
 
-Needs Chrome and chromedriver (GitHub's Ubuntu runners have them). The checks named safari_... need macOS, where
-tools/webkit.swift opens the page in WebKit, the engine Safari uses.
+Needs Chrome and chromedriver (GitHub's Ubuntu runners have them). The checks named safari_... need WebKitGTK and
+Xvfb: tools/webkit.py opens the page in WebKit, the engine Safari uses.
 """
 import base64, concurrent.futures, contextlib, functools, glob, hashlib, http.server, json, os, re, select, subprocess, sys
 import tempfile, threading, time, traceback, urllib.request, zipfile
@@ -555,7 +555,7 @@ def shader_sizes(code):
 
 def shaders_fit_safari(bench, _):
     """No shader function has more variables than WebKit takes. One that has stops the whole compositor in Safari, and
-    GitHub's Macs have no WebGPU to try it on."""
+    WebKitGTK has no WebGPU to try it on."""
     sizes = {}
     for path in glob.glob(os.path.join(glob.escape(bench.folder), "**", "*.wasm"), recursive=True):
         with open(path, "rb") as f:
@@ -570,17 +570,30 @@ def shaders_fit_safari(bench, _):
 
 
 class WebKit:
-    """A page in WebKit (tools/webkit.swift)."""
+    """A page in WebKit (tools/webkit.py), on a screen of its own. What the page stores goes into the folder."""
 
-    def __init__(self, program):
-        self.process = subprocess.Popen([program, "1280", "800"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    def __init__(self, folder):
+        reader, writer = os.pipe()
+        self.screen = subprocess.Popen(["Xvfb", "-displayfd", str(writer), "-screen", "0", "1280x800x24"],
+                                       pass_fds=[writer], stderr=subprocess.DEVNULL)
+        os.close(writer)
+        with os.fdopen(reader) as f:
+            display = f.readline().strip()
+        if not display:
+            raise Problem(start_check.BROWSER, "Xvfb did not start")
+        environment = dict(os.environ, DISPLAY=f":{display}", GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", NO_AT_BRIDGE="1",
+                           XDG_DATA_HOME=os.path.join(folder, "data"), XDG_CACHE_HOME=os.path.join(folder, "cache"))
+        # Ubuntu's own Python: only that one has the bindings.
+        self.process = subprocess.Popen(["/usr/bin/python3", "-I", os.path.join(HERE, "webkit.py"), "1280", "800"],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment)
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        self.process.kill()
-        self.process.wait()
+        for process in (self.process, self.screen):
+            process.kill()
+            process.wait()
 
     def tell(self, seconds=120, **command):
         self.process.stdin.write(json.dumps(command) + "\n")
@@ -616,10 +629,10 @@ class WebKit:
 
 def safari_survives_refresh(bench, _):
     """Unsaved work is back after a reload in WebKit, whose file storage writes something else than Chrome's."""
-    program = os.path.join(os.path.dirname(bench.profile), "webkit")
-    subprocess.run(["swiftc", "-swift-version", "5", "-O", os.path.join(HERE, "webkit.swift"), "-o", program], check=True)
-    with WebKit(program) as page:
+    with WebKit(os.path.join(os.path.dirname(bench.profile), "webkit")) as page:
         page.tell(open=bench.url)
+        if not page.tell(run="return !!navigator.storage?.getDirectory && 'createWritable' in FileSystemFileHandle.prototype;"):
+            raise Problem(start_check.BROWSER, "this WebKit has no file storage, so nothing can be said about ours")
         page.started(bench.app.name)
         bench.edited(page)
         time.sleep(20)
