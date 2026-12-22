@@ -1,10 +1,10 @@
 # Status
 
-Last run 2026-12-22 20:02 UTC.
+Last run 2026-12-22 20:18 UTC.
 
 | App | Result |
 | --- | --- |
-| cadcraft | failed: our fixes don't work: forgotten_after_save; still serving 0.22.1-z186e1af1 |
+| cadcraft | built cadcraft-0.22.1-zb116b60b |
 | deckcraft | built deckcraft-0.20.0-z98482947 |
 | designcraft | built designcraft-0.23.0-zd2ccb75f |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
@@ -18,7 +18,7 @@ Last run 2026-12-22 20:02 UTC.
 
 ## Served
 
-- **cadcraft** 0.22.1-z186e1af1 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/cadcraft-0.22.1-z186e1af1)): patches/cadcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0; Zuujis/craft-libs:web-dwg@d6bce59e5c
+- **cadcraft** 0.22.1-zb116b60b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/cadcraft-0.22.1-zb116b60b)): patches/cadcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0; Zuujis/craft-libs:web-dwg@d6bce59e5c
 - **deckcraft** 0.20.0-z98482947 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.20.0-z98482947)): rules/deckcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **designcraft** 0.23.0-zd2ccb75f ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-zd2ccb75f)): rules/designcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **effectcraft** 0.27.0-za43f688b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/effectcraft-0.27.0-za43f688b)): patches/effectcraft.patch

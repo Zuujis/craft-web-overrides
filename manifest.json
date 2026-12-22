@@ -1,7 +1,7 @@
 {
   "cadcraft": {
-    "dir": "0.22.1-z186e1af1",
-    "id": "186e1af1",
+    "dir": "0.22.1-zb116b60b",
+    "id": "b116b60b",
     "patches": [
       {
         "patch": "patches/cadcraft.patch",
@@ -16,11 +16,11 @@
         "why": "craft-dwg built for wasm32, so CADCraft's web build can read and write DWG drawings"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/cadcraft-0.22.1-z186e1af1",
-    "sha256": "f0093a8a09bf7595106789e1ef7ac17ed30d059a6df0c762057cd140bc06a2a2",
-    "source": "8e7b85dcef35bce38bf5de69f9e8cb530c4e01bd",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/cadcraft-0.22.1-zb116b60b",
+    "sha256": "b3b6b006a66d28db2d137ac4f31e43675980118174880e8f432592508a7f290c",
+    "source": "9127553ab806d5deeb552df2939b69e6b4058b12",
     "upstream_tag": "v0.22.1",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/cadcraft-0.22.1-z186e1af1/cadcraft-web-0.22.1.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/cadcraft-0.22.1-zb116b60b/cadcraft-web-0.22.1.zip",
     "version": "0.22.1"
   },
   "deckcraft": {
