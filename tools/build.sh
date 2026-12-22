@@ -59,11 +59,19 @@ if [ -f craft-i18n.rev ]; then
   export CRAFT_I18N_DIR=$deps/craft-i18n CRAFT_I18N_REQUIRED=1
 fi
 
-# Fonts, for apps whose release builds the web app with them.
+# Fonts, for apps whose release builds the web app with them. The tests get them whenever the app pins them, as in
+# storytold's own test runs: without them a test that draws Chinese text, for one, fails.
 release=.github/workflows/release.yml
+rev=$(sed -n 's/^ *craft-fonts-ref: *\([0-9a-f]\{40\}\).*/\1/p' "$release" 2>/dev/null | head -1 || true)
+fonts=
 if grep -qE '^ *web-craft-fonts: *true' "$release" 2>/dev/null; then
-  rev=$(sed -n 's/^ *craft-fonts-ref: *\([0-9a-f]\{40\}\).*/\1/p' "$release" | head -1)
   [ -n "$rev" ] || { echo "$release wants craft-fonts but pins no commit" >&2; exit 1; }
+  fonts=1
+elif [ "$mode" = test ] && [ -n "$rev" ]; then
+  fonts=1
+fi
+if [ -n "$fonts" ]; then
+  echo "Fonts: craft-fonts $rev"
   fetch_commit storytold/craft-fonts "$rev" "$deps/craft-fonts"
   export CRAFT_FONTS_DIR=$deps/craft-fonts CRAFT_FONTS_REQUIRED=1
 fi
