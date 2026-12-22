@@ -1,0 +1,102 @@
+# Unsaved documents are copied to IndexedDB and reopened after a reload or crash, and leaving with one asks first.
+
+[[already]]
+file = "apps/designcraft-web/Cargo.toml"
+text = "craft-web-recovery"
+
+[[add]]
+file = "apps/designcraft-web/src/recovery.rs"
+from = "designcraft/recovery.rs"
+
+[[dependency]]
+file = "apps/designcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+
+[[edit]]
+file = "apps/designcraft-web/src/main.rs"
+before = "mod web;"
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod recovery;
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+before = 'let runner = eframe::WebRunner::new();'
+insert = '''
+// Copies of unsaved documents a closed or crashed tab left, read before the app is built.
+let mut startup = Some(crate::recovery::open().await);
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebShell {'
+insert = '''
+let Some(st) = startup.take() else { return Err("recovery store missing".into()) };
+let mut adopted = Vec::new();
+if !has_query_flag(&query(), "sample") {
+    let (opened, message) = crate::recovery::restore(&mut app.session, &st.recovered);
+    adopted = opened;
+    if let Some(m) = message {
+        app.status(m);
+    }
+}
+for w in &st.warnings {
+    log::warn!("crash recovery: {w}");
+}
+let recovery = crate::recovery::WebRecovery::new(st.store, adopted);
+recovery.set_waker(&cc.egui_ctx);
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+item = 'recovery'
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['struct WebShell']
+item = 'recovery: crate::recovery::WebRecovery'
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['pub fn start()', 'match result', 'Ok(()) =>']
+at = 'start'
+insert = 'install_autosave_hooks(&runner);'
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+before = 'impl eframe::App for WebShell'
+insert = '''
+/// Ask before leaving with unsaved documents, and write their copies when the tab is hidden.
+/// Both live as long as the page.
+fn install_autosave_hooks(runner: &eframe::WebRunner) {
+    let guard_runner = runner.clone();
+    match craft_web_recovery::UnloadGuard::new(move || {
+        guard_runner.app_mut::<WebShell>().is_some_and(|shell| crate::recovery::WebRecovery::unsaved(&shell.app.session))
+    }) {
+        Ok(guard) => std::mem::forget(guard),
+        Err(e) => log::warn!("couldn't install the unsaved-changes guard: {e}"),
+    }
+    let hidden_runner = runner.clone();
+    match craft_web_recovery::HiddenHook::new(move || {
+        if let Some(mut shell) = hidden_runner.app_mut::<WebShell>() {
+            let shell = &mut *shell;
+            if !shell.graphics.has_failed() {
+                shell.recovery.tick(&shell.app.session, None, true);
+            }
+        }
+    }) {
+        Ok(hook) => std::mem::forget(hook),
+        Err(e) => log::warn!("couldn't install the hidden-tab hook: {e}"),
+    }
+}
+
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn logic']
+at = 'end'
+insert = 'let _ = graphics.run_if_healthy(|| self.recovery.tick(&self.app.session, Some(ctx), false));'

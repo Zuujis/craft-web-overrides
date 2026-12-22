@@ -1,0 +1,16 @@
+# Safari writes the whole memory behind a view, so a view into the app's memory stored all of it. A copy owns its bytes.
+
+[[already]]
+file = "apps/filmcraft-web/src/opfs.rs"
+text = "write_with_js_u8_array"
+
+[[edit]]
+file = "apps/filmcraft-web/src/**/*.rs"
+in = ['async fn write_now']
+replace = 'JsFuture::from(w.write_with_u8_array(data)?).await?;'
+with = '''
+// WebKit writes the whole ArrayBuffer behind a Uint8Array view, ignoring its offset and length, so a
+    // view into wasm memory would store the entire heap. A copy owns exactly its bytes.
+    let copy = js_sys::Uint8Array::from(data);
+    JsFuture::from(w.write_with_js_u8_array(&copy)?).await?;
+'''

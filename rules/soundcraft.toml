@@ -1,0 +1,116 @@
+# Unsaved sessions are copied to IndexedDB and offered back after a reload or crash.
+
+[[already]]
+file = "apps/soundcraft-web/Cargo.toml"
+text = "craft-web-recovery"
+
+[[add]]
+file = "apps/soundcraft-web/src/recovery.rs"
+from = "soundcraft/recovery.rs"
+
+[[dependency]]
+file = "apps/soundcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/main.rs"
+before = "mod web;"
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod recovery;
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+// Copies of unsaved sessions a closed or crashed tab left, read before the app is built.
+let mut startup = Some(crate::recovery::open().await);
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebShell {'
+insert = '''
+let Some(startup) = startup.take() else { return Err("recovery store missing".into()) };
+for w in &startup.warnings {
+    log::warn!("crash recovery: {w}");
+}
+let mut recovered = startup.recovered;
+recovered.reverse();
+let recovery = crate::recovery::WebRecovery::new(startup.store, None);
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+item = 'recovery'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+item = 'offered: recovered'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['struct WebShell']
+item = 'recovery: crate::recovery::WebRecovery'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['struct WebShell']
+item = 'offered: Vec<craft_web_recovery::Recovered>'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'impl eframe::App for WebShell'
+insert = '''
+impl WebShell {
+    /// "Recover Unsaved Work" for the newest copy an earlier visit left. Older ones stay stored and
+    /// are offered by a later visit.
+    fn offer_recovery(&mut self, ctx: &egui::Context) {
+        let Some(copy) = self.offered.last() else { return };
+        let Some(choice) = crate::recovery::offer(ctx, copy, self.app.engine.transport.recording) else { return };
+        let Some(copy) = self.offered.pop() else { return };
+        match choice {
+            crate::recovery::Choice::Discard => self.recovery.discard(&copy.key),
+            crate::recovery::Choice::Recover => match crate::recovery::restore(&mut self.app.engine, &copy) {
+                Ok(missing) => {
+                    self.app.document_replaced();
+                    self.recovery.adopt(copy.key.clone());
+                    self.offered.clear();
+                    self.app.ui.status = match missing.len() {
+                        0 => format!("Recovered “{}”. Save it to keep the changes.", copy.name),
+                        n => format!("Recovered “{}”, but {n} audio file(s) are missing. Save it to keep the changes.", copy.name),
+                    };
+                }
+                Err(e) => self.app.ui.status = format!("Couldn't recover “{}”: {e}", copy.name),
+            },
+        }
+    }
+}
+
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn logic']
+after = 'self.app.logic(ctx);'
+insert = '''
+self.recovery.tick(&self.app.engine, ctx);
+if let Some(failure) = self.recovery.take_failure() {
+    self.app.ui.status = failure;
+}
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn ui']
+after = 'self.app.ui(ui);'
+insert = 'self.offer_recovery(ui.ctx());'
+
+[[edit]]
+file = "crates/ui-egui/src/**/*.rs"
+replace = 'pub(crate) fn document_replaced'
+with = 'pub fn document_replaced'

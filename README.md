@@ -6,9 +6,14 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
 
 ## How it works
 
-1. [`overrides.json`](overrides.json) lists, under `apps`, the patches to apply per app. A patch is an upstream
-   pull request (`"pr": 977`) or a patch file in [`patches/`](patches) (`"patch": "patches/<app>.patch"`): one
-   squashed diff against the storytold release it was made for. `why` says what it fixes.
+1. [`overrides.json`](overrides.json) lists, under `apps`, the fixes to add per app. `why` says what each one does. A fix is
+   one of these:
+   - a rules file in [`rules/`](rules) (`"rules": "rules/<app>.toml"`): new files, and small insertions at places that
+     [`tools/rules.py`](tools/rules.py) looks up in the code by what they say, not by line number. Changes near those
+     places don't matter, so it goes on fitting release after release;
+   - a patch file in [`patches/`](patches) (`"patch": "patches/<app>.patch"`): one squashed diff against the storytold
+     release it was made for, for a fix that rewrites existing code;
+   - an upstream pull request (`"pr": 977`).
 
    Under `libs` are **library overrides**: a patch file on top of one commit (`base`) of storytold's
    [craft-libs](https://github.com/storytold/craft-libs) that app patches depend on with
@@ -16,18 +21,18 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    git repository (fixed dates, so the same inputs give the same commits) and reaches it through a git `insteadOf`; the
    app's `Cargo.lock` is moved to its commit, and the patch file is part of the build id, so a fix in the library
    rebuilds every app that uses it. Code several apps need (the web builds' crash-recovery autosave,
-   `craft-web-recovery`) lives there once; each app's patch only hooks it up.
+   `craft-web-recovery`) lives there once; each app's fix only hooks it up.
 2. [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on GitHub Actions. Once a day (04:41 UTC) it looks for new
    storytold releases (a small job) and builds only an app whose newest release has not been tried yet; a run by hand
    can name apps or force a rebuild.
    For each app, [`tools/prepare.py`](tools/prepare.py) checks out the newest storytold release tag and
-   applies the patches onto it:
-   - a patch whose PR was merged before that release, or whose patch file is already in it, is dropped;
-   - when every patch of an app is dropped, the app leaves the manifest and the mirror goes back to
+   adds the fixes to it:
+   - a fix that the release already has (its PR was merged, its patch file is already in it, or its rules file's
+     `already` finds it) is dropped;
+   - when every fix of an app is dropped, the app leaves the manifest and the mirror goes back to
      storytold's own zip;
    - two lines added at the same place in a `Cargo.toml` are both kept, and `Cargo.lock` starts from the release's own;
-   - any other patch that no longer applies fails that app's build, and the mirror serves storytold's own release zip
-     until the patch is ported (step 6).
+   - any other fix that no longer fits fails that app's build, and the last good version stays live (step 6);
    - an app whose patched `Cargo.lock` uses a library override gets that library's commit.
 3. The app is built the way storytold's release workflow builds it ([`tools/build.sh`](tools/build.sh):
    `packaging/web/package.sh` with the app's pinned Rust, translations and fonts, and the same Trunk), only when its release tag or patch commits changed.
@@ -38,19 +43,24 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    URL and SHA-256 in `manifest.json`, and writes [`STATUS.md`](STATUS.md).
 5. [`crafts-sync`](mirror/crafts-sync-rs) (on the server, every 15 minutes) reads `manifest.json`,
    downloads each listed zip, checks its SHA-256 and serves it as version `<version>-z<id>`.
-6. [`tools/autofix.py`](tools/autofix.py) (on a Mac, every hour) edits the patch of an app that `STATUS.md` marks as
-   failed: Claude resolves the conflicts that git can't, or fixes the errors in the failed run's log. It compiles
-   nothing. It pushes the new patch file here and starts that app's build, which tests it again, at most three times
-   per release. An app that is still failing after 3 days
-   fails the daily run ([`tools/overdue.py`](tools/overdue.py)), which is when GitHub sends an email.
+6. When a fix doesn't fit a new release, or the build or its tests fail, the app's `manifest.json` entry stays as it is:
+   the last version that passed stays live, and storytold's next release is tried by itself. After a week, and then once
+   a week, [`tools/overdue.py`](tools/overdue.py) fails the daily run, which is when GitHub sends an email. After 30
+   days the app is tried once more, and if it still fails it goes back to storytold's own release, because an old build
+   misses storytold's own fixes. An app that never had a good version is served as storytold's own release.
 
 ## Adding a fix
 
-Add the PR or patch file to the app's `patches` in `overrides.json` and push. To make a patch file for a fix of
-our own, change storytold's release checkout (`tools/prepare.py` leaves one) and save `git diff --binary --full-index <tag>`
+Add the rules file, patch file or PR to the app's `patches` in `overrides.json`, push, and start the build workflow.
+
+Use rules when the fix is new code plus a few lines that hook it up. [`tools/rules.py`](tools/rules.py) describes the
+format; `python3 tools/rules_test.py` tests it. Give each rules file an `already` that recognizes storytold's own
+version of the fix.
+
+A fix that rewrites existing code is a patch file. To make one, change storytold's release checkout (`tools/prepare.py` leaves one) and save `git diff --binary --full-index <tag>`
 in `patches/<app>.patch`; keep the change based on storytold's `main` so it can also go upstream as a PR.
 
-To try a patch set locally: `tools/prepare.py <app> --src /tmp/<app> --out /tmp/result --manifest /dev/null`.
+To try an app's fixes locally: `tools/prepare.py <app> --src /tmp/<app> --out /tmp/result --manifest /dev/null`.
 
 ## License
 

@@ -9,8 +9,9 @@ that its tests passed.
 
 For an app built in this run: a release `<app>-<version>-z<id>` with the zip, and its manifest entry.
 An app whose patches are all dropped (`status: upstream`) or that left overrides.json leaves the manifest, so
-the mirror goes back to storytold's own zip. So does an app whose prepare or build failed: the newest release
-as storytold shipped it beats an old patched build.
+the mirror goes back to storytold's own zip.
+An app whose prepare, build or tests failed keeps its manifest entry, so the mirror goes on serving the last version
+that passed. After KEEP_DAYS of failing it leaves the manifest too: an old build misses storytold's own fixes.
 A manifest entry still pointing at a GitHub release is copied to a release here (checked against its sha256).
 Runs on GitHub (GITHUB_TOKEN with contents: write, GITHUB_REPOSITORY) or on Gitea (GITEA_TOKEN, GITHUB_SERVER_URL).
 GitHub is used when GITHUB_SERVER_URL is https://github.com.
@@ -28,6 +29,8 @@ OLD = "https://github.com/zuujis-craft/craft-web-overrides/releases/"
 # Same as prepare.py's; the version and id end up in a release name and a directory name on the mirror.
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 ID = re.compile(r"[0-9a-f]{8}")
+# How long an app that fails goes on being served in its last good version.
+KEEP_DAYS = 30
 
 
 def sha256(path):
@@ -170,13 +173,37 @@ def old_status():
     return re.findall(r"^\| ([a-z0-9-]+) \| (.*) \|$", table, re.M)
 
 
-def write_failing(apps):
-    """failing.json: since which day each failed app has been failing. tools/overdue.py reads it."""
+def read_failing():
+    """failing.json: since which day each failed app has been failing."""
     path = os.path.join(ROOT, "failing.json")
-    since = json.load(open(path)) if os.path.exists(path) else {}
-    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    with open(path, "w") as f:
-        json.dump({app: since.get(app, today) for app in sorted(apps)}, f, indent=2)
+    return json.load(open(path)) if os.path.exists(path) else {}
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def too_old(app, manifest, failing):
+    """Whether the app has been failing for so long that its last good version should no longer be served."""
+    since = failing.get(app)
+    return app in manifest and since is not None and (today() - datetime.date.fromisoformat(since)).days >= KEEP_DAYS
+
+
+def failed(app, reason, manifest):
+    """The status row of an app that failed. Its last good version stays in the manifest, unless that is too old."""
+    if too_old(app, manifest, read_failing()):
+        manifest.pop(app)
+        return app, f"failed: {reason}; serving storytold's release (failing for {KEEP_DAYS} days)"
+    if app in manifest:
+        return app, f"failed: {reason}; still serving {manifest[app]['dir']}"
+    return app, f"failed: {reason}; serving storytold's release"
+
+
+def write_failing(apps):
+    """Rewrites failing.json. tools/overdue.py and tools/new_releases.py read it."""
+    since = read_failing()
+    with open(os.path.join(ROOT, "failing.json"), "w") as f:
+        json.dump({app: since.get(app, today().isoformat()) for app in sorted(apps)}, f, indent=2)
         f.write("\n")
 
 
@@ -194,8 +221,7 @@ def main():
         src = app_dir(results_dir, app)
         files = glob.glob(os.path.join(src, "result.json"))
         if not files:
-            manifest.pop(app, None)
-            status.append((app, "failed: no result (see the run log); serving storytold's release"))
+            status.append(failed(app, "no result (see the run log)", manifest))
             continue
         r = json.load(open(files[0]))
         if re.fullmatch(r"v?[0-9][0-9A-Za-z.+-]*", str(r.get("tag"))):
@@ -204,8 +230,7 @@ def main():
         # what it says before it names a release or a directory.
         if r.get("app") != app or not VERSION.fullmatch(str(r.get("version"))) or ".." in str(r.get("version")) \
                 or not ID.fullmatch(str(r.get("id"))):
-            manifest.pop(app, None)
-            status.append((app, "failed: result.json doesn't match what prepare.py writes; serving storytold's release"))
+            status.append(failed(app, "result.json doesn't match what prepare.py writes", manifest))
             continue
         if r["status"] == "upstream":
             manifest.pop(app, None)
@@ -216,13 +241,11 @@ def main():
             continue
         zips = glob.glob(os.path.join(src, f"{app}-web-*.zip"))
         if len(zips) != 1:
-            manifest.pop(app, None)
-            status.append((app, f"failed: build gave {len(zips)} zips; serving storytold's release"))
+            status.append(failed(app, f"build gave {len(zips)} zips", manifest))
             continue
         problem = test_problem(app, r["id"])
         if problem:
-            manifest.pop(app, None)
-            status.append((app, f"failed: {problem}; serving storytold's release"))
+            status.append(failed(app, problem, manifest))
             continue
         tag = f"{app}-{r['version']}-z{r['id']}"
         url, page = release(tag, zips[0], f"{app} {r['version']} + {len(r['applied'])} patch(es)", notes(r))

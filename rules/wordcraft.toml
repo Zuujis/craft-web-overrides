@@ -1,0 +1,85 @@
+# Unsaved documents are copied to IndexedDB and reopened after a reload or crash.
+
+[[already]]
+file = "apps/wordcraft-web/Cargo.toml"
+text = "craft-web-recovery"
+
+[[add]]
+file = "apps/wordcraft-web/src/recovery.rs"
+from = "wordcraft/recovery.rs"
+
+[[dependency]]
+file = "apps/wordcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/main.rs"
+before = "mod web;"
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod recovery;
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+// Copies of unsaved documents a closed or crashed tab left, read before the app is built.
+let mut startup = Some(crate::recovery::open().await);
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+before = 'if !sample { app.start_screen();'
+insert = '''
+let mut adopted = None;
+let mut recovered_message = None;
+let (store, warnings) = match startup.take() {
+    Some(st) => {
+        if !sample && app_bridge.is_none() && let Some((id, key, message)) = crate::recovery::restore(&mut app, &st.recovered) {
+            adopted = Some((id, key));
+            recovered_message = Some(message);
+        }
+        (st.store, st.warnings)
+    }
+    None => return Err("recovery store missing".into()),
+};
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+replace = 'if !sample { app.start_screen();'
+with = '''
+if !sample && adopted.is_none() {
+                        app.start_screen();
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebShell {'
+insert = '''
+if let Some(m) = recovered_message {
+    app.status(m);
+}
+for w in warnings {
+    log::warn!("crash recovery: {w}");
+}
+let recovery = crate::recovery::WebRecovery::new(store, adopted);
+'''
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+item = 'recovery'
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+in = ['struct WebShell']
+item = 'recovery: crate::recovery::WebRecovery'
+
+[[edit]]
+file = "apps/wordcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn logic']
+at = 'end'
+insert = 'self.recovery.tick(&self.app, ctx);'

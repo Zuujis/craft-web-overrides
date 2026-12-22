@@ -27,15 +27,19 @@
     "photocraft": {
       "patches": [
         {
-          "patch": "patches/photocraft.patch",
-          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override. The v0.24.6 package also left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
+          "rules": "rules/photocraft.toml",
+          "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
+        },
+        {
+          "rules": "rules/photocraft-snippets.toml",
+          "why": "The v0.24.6 package left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118)."
         }
       ]
     },
     "filmcraft": {
       "patches": [
         {
-          "patch": "patches/filmcraft.patch",
+          "rules": "rules/filmcraft.toml",
           "why": "Safari writes the whole wasm heap to OPFS when given a view into it, so crash-recovery snapshots and meta were 15 MB of garbage and nothing was recovered; the bytes are copied first"
         }
       ]
@@ -51,7 +55,7 @@
     "wordcraft": {
       "patches": [
         {
-          "patch": "patches/wordcraft.patch",
+          "rules": "rules/wordcraft.toml",
           "why": "The web build had no crash recovery: edits were lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and reopened after a reload or crash"
         }
       ]
@@ -59,7 +63,7 @@
     "deckcraft": {
       "patches": [
         {
-          "patch": "patches/deckcraft.patch",
+          "rules": "rules/deckcraft.toml",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved presentations are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
         }
       ]
@@ -67,7 +71,7 @@
     "designcraft": {
       "patches": [
         {
-          "patch": "patches/designcraft.patch",
+          "rules": "rules/designcraft.toml",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved documents are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
         }
       ]
@@ -83,7 +87,7 @@
     "gridcraft": {
       "patches": [
         {
-          "patch": "patches/gridcraft.patch",
+          "rules": "rules/gridcraft.toml",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved workbooks are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
         }
       ]
@@ -99,7 +103,7 @@
     "soundcraft": {
       "patches": [
         {
-          "patch": "patches/soundcraft.patch",
+          "rules": "rules/soundcraft.toml",
           "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved sessions are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
         }
       ]

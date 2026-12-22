@@ -1,0 +1,73 @@
+# Unsaved presentations are copied to IndexedDB and reopened after a reload or crash.
+
+[[already]]
+file = "apps/deckcraft-web/Cargo.toml"
+text = "craft-web-recovery"
+
+[[add]]
+file = "apps/deckcraft-web/src/recovery.rs"
+from = "deckcraft/recovery.rs"
+
+[[dependency]]
+file = "apps/deckcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''deckcraft-format = { workspace = true }'''
+
+[[dependency]]
+file = "apps/deckcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''deckcraft-model = { workspace = true }'''
+
+[[dependency]]
+file = "apps/deckcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+
+[[edit]]
+file = "apps/deckcraft-web/src/main.rs"
+before = "mod web;"
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod recovery;
+'''
+
+[[edit]]
+file = "apps/deckcraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+// Copies of unsaved presentations a closed or crashed tab left, read before the app is built.
+let mut startup = Some(crate::recovery::open().await);
+'''
+
+[[edit]]
+file = "apps/deckcraft-web/src/**/*.rs"
+before = ['crate::api::install(&mut app', 'Ok(Box::new(WebShell {']
+insert = '''
+let Some(st) = startup.take() else { return Err("recovery store missing".into()) };
+// In a page framed with ?host=parent the host opens the files, so no copy is reopened there.
+let (adopted, message) =
+    if app_bridge.is_none() { crate::recovery::restore(&mut app.session, &st.recovered) } else { Default::default() };
+if let Some(m) = message {
+    app.set_status(m);
+}
+for w in st.warnings {
+    log::warn!("crash recovery: {w}");
+}
+let recovery = crate::recovery::WebRecovery::new(st.store, adopted, &cc.egui_ctx);
+'''
+
+[[edit]]
+file = "apps/deckcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+item = 'recovery'
+
+[[edit]]
+file = "apps/deckcraft-web/src/**/*.rs"
+in = ['struct WebShell']
+item = 'recovery: crate::recovery::WebRecovery'
+
+[[edit]]
+file = "apps/deckcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn logic']
+at = 'end'
+insert = 'self.recovery.tick(&self.app, ctx);'

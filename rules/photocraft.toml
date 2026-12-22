@@ -1,0 +1,58 @@
+# Crash-recovery autosaves go to IndexedDB; storytold's web build has nowhere to keep them (storytold/photocraft#6615).
+
+[[already]]
+file = "apps/photocraft-web/Cargo.toml"
+text = "craft-web-recovery"
+
+[[already]]
+file = "apps/photocraft-web/src/**/*.rs"
+text = "services.autosave = Some"
+
+[[add]]
+file = "apps/photocraft-web/src/indexed_recovery.rs"
+from = "photocraft/indexed_recovery.rs"
+
+[[dependency]]
+file = "apps/photocraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''photocraft-format = { workspace = true }'''
+
+[[dependency]]
+file = "apps/photocraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-recovery = { git = "https://github.com/zuujis-craft/craft-libs", branch = "web-recovery" }'''
+
+[[edit]]
+file = "apps/photocraft-web/src/main.rs"
+before = "mod web;"
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod indexed_recovery;
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+before = ['let pen_target = canvas.clone();', 'let runner = eframe::WebRunner::new();']
+insert = '''
+// Read crash-recovery entries now, so the app can offer them at launch (#6615).
+let mut recovery = Some(crate::indexed_recovery::load().await);
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+before = 'let mut app = PhotocraftApp::with_context('
+insert = '''
+let recovery_warnings = match recovery.take() {
+    Some(r) => crate::indexed_recovery::install(&mut services, r, &cc.egui_ctx),
+    None => Vec::new(),
+};
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+after = 'let mut app = PhotocraftApp::with_context('
+insert = '''
+if !recovery_warnings.is_empty() {
+    photocraft_ui_egui::notices::post(&mut app, i18n::t("Crash recovery"), recovery_warnings, photocraft_ui_egui::notices::Tone::Bad, None);
+}
+'''

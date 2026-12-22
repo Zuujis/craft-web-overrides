@@ -7,8 +7,8 @@
 # The build and test jobs run other people's build scripts, so they have read-only permissions and no token in their checkout.
 # Only the publish job can write, and it runs this repository's own code from main.
 #
-# An app that fails doesn't fail the run: tools/autofix.py edits its patch and starts a new build. The last job fails
-# (and GitHub sends its email) only when an app has been failing for days.
+# An app that fails doesn't fail the run: its last good version stays live, and storytold's next release is tried by
+# itself. The last job fails (and GitHub sends its email) only when an app has been failing for a week.
 name: Build overrides
 
 on:
@@ -43,6 +43,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the rules tool
+        run: python3 -I tools/rules_test.py
       - name: Look for apps to build
         id: look
         env:
@@ -112,11 +114,8 @@ jobs:
           python3 -I tools/prepare.py "$APP" --src "$RUNNER_TEMP/src" --out "$RUNNER_TEMP/out" "${force[@]}" >>"$GITHUB_OUTPUT"
 
       - name: Build
-        id: build
         if: steps.prepare.outputs.build == 'true'
-        run: |
-          set -euo pipefail
-          tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" 2>&1 | tee "$RUNNER_TEMP/output.log"
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out"
 
       - name: Keep the result
         if: always()
@@ -133,22 +132,6 @@ jobs:
           path: ${{ runner.temp }}/keep
           if-no-files-found: ignore
           retention-days: 3
-
-      # tools/autofix.py reads this when the app stays marked as failed.
-      - name: Keep the errors
-        if: failure() && steps.build.outcome == 'failure'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/errors"
-          cp "$RUNNER_TEMP/out/result.json" "$RUNNER_TEMP/errors/"
-          tail -c 200000 "$RUNNER_TEMP/output.log" >"$RUNNER_TEMP/errors/errors.log"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && steps.build.outcome == 'failure'
-        with:
-          name: build-errors-${{ matrix.app }}
-          path: ${{ runner.temp }}/errors
-          retention-days: 14
 
   # Tests the crates each patch touches, beside the build. Nothing is published unless they pass.
   test:
@@ -194,11 +177,8 @@ jobs:
           sudo apt-get install -qy --no-install-recommends "${packages[@]}"
 
       - name: Test
-        id: test
         if: steps.prepare.outputs.build == 'true'
-        run: |
-          set -euo pipefail
-          tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test 2>&1 | tee "$RUNNER_TEMP/output.log"
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -207,22 +187,6 @@ jobs:
           path: ${{ runner.temp }}/out/tests.json
           if-no-files-found: ignore
           retention-days: 3
-
-      # tools/autofix.py reads this when the app stays marked as failed.
-      - name: Keep the errors
-        if: failure() && steps.test.outcome == 'failure'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/errors"
-          cp "$RUNNER_TEMP/out/result.json" "$RUNNER_TEMP/errors/"
-          tail -c 200000 "$RUNNER_TEMP/output.log" >"$RUNNER_TEMP/errors/errors.log"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && steps.test.outcome == 'failure'
-        with:
-          name: test-errors-${{ matrix.app }}
-          path: ${{ runner.temp }}/errors
-          retention-days: 14
 
   publish:
     needs: [releases, build, test]

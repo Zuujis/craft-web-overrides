@@ -1,0 +1,17 @@
+# The v0.24.6 package left out app/snippets, so the page never finished loading (storytold/photocraft#17118).
+
+[[already]]
+file = "packaging/web/package.sh"
+text = "$APP/snippets"
+
+[[edit]]
+file = "packaging/web/package.sh"
+after = 'cp "$GLUE" "$WORK/$NAME/app/photocraft-web.js"'
+insert = '''
+# The glue imports wasm-bindgen's snippets (inline JS from crates such as eframe) relative to
+# itself, as ./snippets/<crate>-<hash>/…, so they ship next to it in app/ (issue #10017). The
+# boot module's own snippets, copied with $BOOT above, stay at the top for it.
+if [[ -d "$APP/snippets" ]]; then
+  cp -R "$APP/snippets" "$WORK/$NAME/app/"
+fi
+'''

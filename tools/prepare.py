@@ -4,26 +4,30 @@
     tools/prepare.py <app> --src <checkout dir> --out <result dir> [--manifest manifest.json] [--force]
 
 Writes <result dir>/result.json and prints `build=true|false` for $GITHUB_OUTPUT:
-- each patch is an upstream PR (`pr`) or a patch file in this repository (`patch`: one squashed diff against the
-  release it was made for). A PR is cherry-picked from storytold's main; a file is applied with `git apply --3way`;
+- each fix is a rules file (`rules`: tools/rules.py looks the places up in the code), an upstream PR (`pr`) or a patch
+  file in this repository (`patch`: one squashed diff against the release it was made for). A PR is cherry-picked from
+  storytold's main; a patch file is applied with `git apply --3way`;
 - a patch whose PR merged before the release, or whose file's change is already in the release (it applies in
-  reverse), is dropped; when every patch is dropped the app needs no override (`status: upstream`);
+  reverse, or a rules file's `already` finds it), is dropped; when every patch is dropped the app needs no override (`status: upstream`);
 - a library override (`libs`) is a patch file on top of one storytold commit of the library. The result is a local
   git repository `<result dir>/libs/<repo>` with one branch per override and fixed commit dates, so a commit id
   only depends on the inputs. Builds reach it through a git `insteadOf` for `https://github.com/<branch's owner>/<repo>`
   (tools/build.sh). An app that depends on a library branch (its Cargo.lock has
   `git+https://github.com/<owner>/<repo>?branch=<branch>#<commit>`) has its lock entries moved to that commit
   (the web build isn't `--locked`, so cargo itself adds a dependency the library gained);
-- `id` hashes the release tag, the patch files and the library commits, so the same inputs never build twice:
+- `id` hashes the release tag, the patch files, the files the rules changed and the library commits, so the same inputs never build twice:
   `build=false` when the manifest already has that id (unless --force).
 - a patch file that conflicts only in Cargo.toml or Cargo.lock is resolved here: Cargo.toml keeps both sides (it must
   still be valid TOML), and Cargo.lock stays the release's, to which cargo adds what the patch needs.
-A patch that otherwise doesn't apply fails the run; the mirror then serves storytold's release without patches until
-tools/autofix.py has ported the patch.
+A fix that otherwise doesn't apply fails the run; the mirror then goes on serving the last version that passed
+(tools/publish.py).
 Everything comes from storytold on GitHub plus the files in this repository.
 Needs git. GH_TOKEN is optional, for a higher GitHub API limit (only public data is read).
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rules  # noqa: E402
 
 UPSTREAM = "storytold"
 # A release version becomes a git ref, a release name here and a directory name on the mirror.
@@ -72,10 +76,10 @@ def pr_commits(src, app, patch):
     return f"{UPSTREAM}/{app}#{patch['pr']}", commits
 
 
-def patch_path(name):
+def patch_path(name, folder="patches"):
     path = os.path.realpath(os.path.join(ROOT, name))
-    if not path.startswith(os.path.join(ROOT, "patches") + os.sep) or not os.path.isfile(path):
-        sys.exit(f"{name}: not a file under patches/")
+    if not path.startswith(os.path.join(os.path.realpath(ROOT), folder) + os.sep) or not os.path.isfile(path):
+        sys.exit(f"{name}: not a file under {folder}/")
     return path
 
 
@@ -154,16 +158,16 @@ def lib_uses(src, libs, commits):
     return uses
 
 
-def resolve_manifests(run_git, src):
+def resolve_manifests(src):
     """Resolves what `git apply --3way` left unmerged in Cargo.toml and Cargo.lock files, and stages it. Returns the
-    files that still conflict. `run_git(*args, check=...)` runs git in the checkout `src`."""
+    files that still conflict."""
     import tomllib
     left = []
-    for name in run_git("diff", "--name-only", "--diff-filter=U").stdout.splitlines():
+    for name in git(src, "diff", "--name-only", "--diff-filter=U").stdout.splitlines():
         base = os.path.basename(name)
         if base == "Cargo.lock":
-            run_git("checkout", "--ours", "--", name)
-            run_git("add", "--", name)
+            git(src, "checkout", "--ours", "--", name)
+            git(src, "add", "--", name)
             continue
         if base != "Cargo.toml":
             left.append(name)
@@ -171,7 +175,7 @@ def resolve_manifests(run_git, src):
         with tempfile.TemporaryDirectory() as tmp:
             sides = []
             for stage, side in ((2, "release"), (1, "base"), (3, "patch")):
-                r = run_git("show", f":{stage}:{name}", check=False)
+                r = git(src, "show", f":{stage}:{name}", check=False)
                 sides.append(os.path.join(tmp, side))
                 with open(sides[-1], "w") as f:
                     f.write(r.stdout if r.returncode == 0 else "")
@@ -184,7 +188,7 @@ def resolve_manifests(run_git, src):
             continue
         with open(os.path.join(src, name), "w") as f:
             f.write(merged)
-        run_git("add", "--", name)
+        git(src, "add", "--", name)
     return left
 
 
@@ -196,11 +200,28 @@ def apply_patch_file(src, patch, tag):
         return None
     r = git(src, "apply", "--3way", "--index", path, check=False)
     conflicted = r.returncode != 0 and git(src, "diff", "--name-only", "--diff-filter=U").stdout
-    if r.returncode != 0 and (not conflicted or resolve_manifests(lambda *args, check=True: git(src, *args, check=check), src)):
+    if r.returncode != 0 and (not conflicted or resolve_manifests(src)):
         git(src, "reset", "-q", "--hard", "HEAD")
         sys.exit(f"{patch['patch']} doesn't apply to {tag}; update the patch or drop it.\n{r.stdout}{r.stderr}")
     git(src, "commit", "-q", "-m", f"Override: {patch['patch']}")
     return sha256(path)
+
+
+def apply_rules(src, patch, tag):
+    """Adds one rules file's fix to the checkout and commits it. Returns a hash of the changed files, or None when the
+    release already has the fix."""
+    try:
+        if not rules.apply(patch_path(patch["rules"], "rules"), src):
+            return None
+    except rules.NoPlace as e:
+        git(src, "reset", "-q", "--hard", "HEAD")
+        git(src, "clean", "-q", "-f", "-d")
+        sys.exit(f"{patch['rules']} doesn't fit {tag}; update the rule or drop it.\n{e}")
+    git(src, "add", "-A")
+    # Each changed file's name and contents, so a change in tools/rules.py that changes nothing here builds nothing.
+    changes = git(src, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames").stdout
+    git(src, "commit", "-q", "-m", f"Override: {patch['rules']}")
+    return hashlib.sha256(changes.encode()).hexdigest()
 
 
 def main():
@@ -214,7 +235,7 @@ def main():
 
     overrides = json.load(open(os.path.join(ROOT, "overrides.json")))
     patches = overrides["apps"][a.app]["patches"]
-    manifest = json.load(open(a.manifest)) if os.path.exists(a.manifest) else {}
+    manifest = json.load(open(a.manifest)) if os.path.isfile(a.manifest) else {}
     tag = latest_release(a.app)
     if not VERSION.fullmatch(tag.lstrip("v")) or ".." in tag:
         sys.exit(f"{a.app}: release tag {tag!r} doesn't look like a version; not building it")
@@ -228,12 +249,13 @@ def main():
 
     applied, dropped = [], []
     for patch in patches:
-        if "patch" in patch:
-            digest = apply_patch_file(a.src, patch, tag)
+        if "patch" in patch or "rules" in patch:
+            label = patch.get("patch") or patch["rules"]
+            digest = apply_patch_file(a.src, patch, tag) if "patch" in patch else apply_rules(a.src, patch, tag)
             if digest is None:
-                dropped.append({"patch": patch["patch"], "reason": f"already in {tag}"})
+                dropped.append({"patch": label, "reason": f"already in {tag}"})
             else:
-                applied.append({"patch": patch["patch"], "why": patch.get("why", ""), "sha256": digest})
+                applied.append({"patch": label, "why": patch.get("why", ""), "sha256": digest})
             continue
         pr = api(f"repos/{UPSTREAM}/{a.app}/pulls/{patch['pr']}")
         if pr.get("merged_at") and pr.get("merge_commit_sha") and is_ancestor(a.src, pr["merge_commit_sha"], tag):
