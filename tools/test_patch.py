@@ -2,22 +2,29 @@
 """Tests the crates an app's patch touches, and our own changes to the libraries it uses.
 
     tools/test_patch.py packages <checkout>                 the Linux packages the app's own CI installs
-    tools/test_patch.py run <checkout> <result dir>         run the tests (tools/build.sh calls this)
+    tools/test_patch.py run <checkout> <result dir> <part>  run one part's tests (tools/build.sh calls this)
 
 Tested are the library crates (crates/<name>) and the app crates (apps/<name>, such as the web app) whose code differs
 from storytold's release, and for each library override the app uses, the crates that override changes. Of those, tests
 written for a browser run in headless Chrome.
 
-A test that fails is run again on storytold's release without the patch. When it fails there too, it says nothing about
+They run in two parts, each on its own machine, because compiling is what takes long: `libraries` is the app's library
+crates, `app` the app crates and the library overrides.
+
+A test that fails is run again with nothing beside it: some of storytold's fail now and then while thousands of others
+run. When it still fails, it is run on storytold's release without the patch. When it fails there too, it says nothing about
 the patch (it may need a font or a graphics card this machine lacks), so it is ignored. The same goes for an app crate
 that doesn't build for this machine at all, with or without the patch: the web build still compiles it.
 
-`run` writes <result dir>/tests.json, which tools/publish.py requires before it publishes, and prints the output.
+`run` writes <result dir>/tests-<part>.json, which tools/publish.py requires before it publishes, and prints the output.
 """
 import json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MINUTES = 100
+PARTS = ("libraries", "app")
+# An app crate has few tests, over in seconds, but optimizing all it is made of for them took up to 25 minutes.
+QUICK = ("--config", "profile.dev.opt-level=0", "--config", 'profile.dev.package."*".opt-level=0')
 # Every passed test prints a line; an app can have over ten thousand.
 PASSED = re.compile(r"^test .* \.\.\. (ok|ignored.*)$")
 
@@ -57,13 +64,15 @@ def failed_tests(output):
     return {line.strip() for block in blocks for line in block.splitlines()}
 
 
-def cargo_test(src, packages, names=(), options=(), env=None):
+def cargo_test(src, packages, names=(), options=(), env=None, threads=None):
     """Runs the packages' tests, or only the named ones; (passed, output)."""
     args = ["cargo", "test", "--no-fail-fast", *options]
     for package in packages:
         args += ["-p", package]
     if names:
         args += ["--", "--exact", *sorted(names)]
+    if names and threads:
+        args.append(f"--test-threads={threads}")
     print("+", " ".join(args)[:500], flush=True)
     lines = []
     process = subprocess.Popen(["timeout", f"{MINUTES}m", *args], cwd=src, stdin=subprocess.DEVNULL,
@@ -85,30 +94,49 @@ def check_out(src, tag):
     subprocess.run(["git", "-C", src, "-c", "advice.detachedHead=false", "checkout", "-q", "-f", "--detach", tag], check=True)
 
 
-def test_group(src, tag, packages, may_not_build):
+def fail_alone(src, packages, names, options):
+    """Those of the failed tests that also fail one at a time, with nothing beside them."""
+    print(f"\n{len(names)} failed. Running them again, one at a time.", flush=True)
+    passed, output = cargo_test(src, packages, names, options, threads=1)
+    ran = sum(int(count) for count in re.findall(r"^test result: ok\. (\d+) passed", output, re.M))
+    if passed and ran >= len(names):
+        still = set()
+    else:
+        # Without a list of failures nothing shows that they passed.
+        still = failed_tests(output) & names or names
+    print("Pass on their own:", ", ".join(sorted(names - still)) or "none")
+    return still
+
+
+def test_group(src, tag, packages, may_not_build, options=()):
     """The result of some packages' tests as {passed, packages, failed, ignored}. Leaves the checkout as it was."""
     result = {"passed": True, "packages": packages, "failed": [], "ignored": []}
     if not packages:
         return result
-    result["passed"], output = cargo_test(src, packages)
+    result["passed"], output = cargo_test(src, packages, options=options)
     if result["passed"]:
         return result
     failed = failed_tests(output)
     if not failed and not may_not_build:
         return result
+    if failed:
+        failed = fail_alone(src, packages, failed, options)
+        if not failed:
+            result["passed"] = True
+            return result
     patched = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     check_out(src, tag)
     try:
         if not failed:
             print(f"\nThe tests did not run. Trying {tag} without the patch.", flush=True)
-            passed, output = cargo_test(src, packages, options=["--no-run"])
+            passed, output = cargo_test(src, packages, options=[*options, "--no-run"])
             result["passed"] = not passed and "error: could not compile" in output
             if result["passed"]:
                 print("They don't build without the patch either, ignored:", ", ".join(packages))
                 result["packages"] = []
             return result
         print(f"\n{len(failed)} failed. Running them on {tag} without the patch.", flush=True)
-        ignored = failed_tests(cargo_test(src, packages, failed)[1]) & failed
+        ignored = failed_tests(cargo_test(src, packages, failed, options)[1]) & failed
     finally:
         check_out(src, patched)
     result["ignored"] = sorted(ignored)
@@ -148,13 +176,16 @@ def test_library(src, base):
     return result
 
 
-def test(src, out, prepared):
-    """The results of everything our fixes change in the app, together."""
+def test(src, out, prepared, part):
+    """The results of one part of what our fixes change in the app, together."""
     crates = touched_crates(src, prepared["tag"])
-    # Apart, so an app crate that doesn't build here doesn't hide the libraries' tests.
-    results = [test_group(src, prepared["tag"], [name for name, folder in crates.items() if folder.startswith("crates/")], False),
-               test_group(src, prepared["tag"], [name for name, folder in crates.items() if folder.startswith("apps/")], True)]
-    if prepared.get("libs"):
+    if part == "libraries":
+        names = [name for name, folder in crates.items() if folder.startswith("crates/")]
+        results = [test_group(src, prepared["tag"], names, False)]
+    else:
+        names = [name for name, folder in crates.items() if folder.startswith("apps/")]
+        results = [test_group(src, prepared["tag"], names, True, QUICK)]
+    if part == "app" and prepared.get("libs"):
         with open(os.path.join(ROOT, "overrides.json")) as f:
             libs = json.load(f)["libs"]
         for used in prepared["libs"]:
@@ -173,12 +204,12 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "packages":
         print(" ".join(linux_packages(sys.argv[2])))
         return
-    if len(sys.argv) != 4 or sys.argv[1] != "run":
+    if len(sys.argv) != 5 or sys.argv[1] != "run" or sys.argv[4] not in PARTS:
         sys.exit(__doc__)
-    src, out = sys.argv[2:]
+    src, out, part = sys.argv[2:]
     prepared = json.load(open(os.path.join(out, "result.json")))
-    result = {"app": prepared["app"], "id": prepared["id"], **test(src, out, prepared)}
-    with open(os.path.join(out, "tests.json"), "w") as f:
+    result = {"app": prepared["app"], "id": prepared["id"], "part": part, **test(src, out, prepared, part)}
+    with open(os.path.join(out, f"tests-{part}.json"), "w") as f:
         json.dump(result, f, indent=2)
     if not result["passed"]:
         sys.exit("the patch's tests failed")

@@ -4,8 +4,8 @@
     tools/publish.py <results dir> [app...]     (each app's prepare result.json and zip in <results dir>/result-<app>/;
                                                  with app names, only those are touched)
 
-When TESTS_DIR is set, a built app is published only if <TESTS_DIR>/tests-<app>/tests.json (tools/test_patch.py) says
-that its tests passed. When START_DIR is set, it is published only if <START_DIR>/start-<app>/start.json
+When TESTS_DIR is set, a built app is published only if <TESTS_DIR>/tests-<part>.json (tools/test_patch.py) says
+of every part that its tests passed. When START_DIR is set, it is published only if <START_DIR>/start-<app>/start.json
 (tools/start_check.py) says that this very zip starts and runs in a browser. When CHANGES_DIR is set, it is published only
 if <CHANGES_DIR>/changes-<app>/changes.json (tools/change_check.py) says that this very zip passed every check that
 overrides.json names for the app's fixes.
@@ -154,21 +154,31 @@ def app_dir(results_dir, app, kind="result"):
     return own
 
 
+# The parts tools/test_patch.py tests an app in, each in its own job.
+TEST_PARTS = ("libraries", "app")
+
+
 def test_problem(app, ident):
     """Why the app's tests keep it from being published; None when they passed. The job that wrote tests.json ran
     other people's code, so only names that look like tests are repeated."""
     if "TESTS_DIR" not in os.environ:
         return None
-    path = os.path.join(app_dir(os.environ["TESTS_DIR"], app, "tests"), "tests.json")
-    if not os.path.exists(path):
-        return "the tests did not finish (see the run log)"
-    with open(path) as f:
-        tests = json.load(f)
-    if tests.get("app") != app or tests.get("id") != ident:
-        return "the tests were of another build"
-    if tests.get("passed") is True:
+    failed = []
+    passed = True
+    for part in TEST_PARTS:
+        path = os.path.join(os.environ["TESTS_DIR"], f"tests-{part}.json")
+        if not os.path.exists(path):
+            return "the tests did not finish (see the run log)"
+        with open(path) as f:
+            tests = json.load(f)
+        if tests.get("app") != app or tests.get("id") != ident or tests.get("part") != part:
+            return "the tests were of another build"
+        if tests.get("passed") is not True:
+            passed = False
+            failed += tests.get("failed", [])
+    if passed:
         return None
-    names = [name for name in tests.get("failed", []) if re.fullmatch(r"[\w:]{1,200}", str(name))]
+    names = [name for name in failed if re.fullmatch(r"[\w:]{1,200}", str(name))]
     more = f" and {len(names) - 3} more" if len(names) > 3 else ""
     return f"tests failed: {', '.join(names[:3])}{more}" if names else "the tests did not build or run (see the run log)"
 

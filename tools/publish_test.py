@@ -131,6 +131,24 @@ class Release(unittest.TestCase):
         self.assertIn("PATCH", self.calls(None, draft=True))
 
 
+class Tests(unittest.TestCase):
+    def problem(self, **parts):
+        with tempfile.TemporaryDirectory() as folder:
+            for part, result in parts.items():
+                with open(os.path.join(folder, f"tests-{part}.json"), "w") as f:
+                    json.dump({"app": "a", "id": "1", "part": part, "passed": True, "failed": [], **result}, f)
+            with mock.patch.dict(os.environ, {"TESTS_DIR": folder}):
+                return publish.test_problem("a", "1")
+
+    def test_every_part_must_have_passed_for_this_build(self):
+        self.assertIsNone(self.problem(libraries={}, app={}))
+        self.assertIn("did not finish", self.problem(libraries={}))
+        self.assertIn("another build", self.problem(libraries={}, app={"id": "2"}))
+        self.assertIn("another build", self.problem(libraries={}, app={"part": "libraries"}))
+        self.assertEqual(self.problem(libraries={"passed": False, "failed": ["x::y"]}, app={}), "tests failed: x::y")
+        self.assertIn("did not build", self.problem(libraries={}, app={"passed": False}))
+
+
 class Start(unittest.TestCase):
     def problem(self, **changes):
         with tempfile.TemporaryDirectory() as tmp:

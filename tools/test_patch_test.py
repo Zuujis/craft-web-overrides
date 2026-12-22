@@ -49,19 +49,22 @@ class TestPatch(unittest.TestCase):
         with open(os.path.join(self.out, "overrides.json"), "w") as f:
             json.dump({"libs": {"l": {"base": self.base}}}, f)
 
-    def run_with(self, answer):
-        """The result when cargo answers (packages, patched?, options) with (passed, output)."""
+    def run_with(self, answer, alone=None):
+        """Both parts' result, together, when cargo answers (packages, patched?, options) with (passed, output), and
+        `alone` to failed tests that run again one at a time."""
         calls = []
 
-        def cargo(src, packages, names=(), options=(), env=None):
+        def cargo(src, packages, names=(), options=(), env=None, threads=None):
             patched = git(src, "rev-parse", "HEAD") in (self.head, self.used)
             calls.append((packages, patched))
-            return answer(packages, patched, options)
+            return alone if threads and alone else answer(packages, patched, options)
 
         with mock.patch.object(test_patch, "cargo_test", cargo), mock.patch.object(test_patch, "ROOT", self.out), \
                 mock.patch.object(test_patch, "browser_test", lambda src, packages, tools: answer(["browser"], True, ())[0]), \
                 contextlib.redirect_stdout(io.StringIO()):
-            result = test_patch.test(self.src, self.out, self.prepared)
+            parts = [test_patch.test(self.src, self.out, self.prepared, part) for part in test_patch.PARTS]
+        result = {key: sorted(name for r in parts for name in r[key]) for key in ("packages", "failed", "ignored")}
+        result["passed"] = all(r["passed"] for r in parts)
         self.assertEqual(git(self.src, "rev-parse", "HEAD"), self.head)
         return result, calls
 
@@ -80,6 +83,18 @@ class TestPatch(unittest.TestCase):
         result, _ = self.run_with(lambda packages, patched, _: (False, FAILS) if "a-web" in packages else (True, ""))
         self.assertTrue(result["passed"])
         self.assertEqual(result["ignored"], ["a::one", "a::two"])
+
+    def test_what_passes_on_its_own_is_no_failure(self):
+        flaky = lambda packages, patched, _: (False, FAILS) if "a-engine" in packages else (True, "")
+        result, calls = self.run_with(flaky, alone=(True, "test result: ok. 2 passed; 0 failed\n"))
+        self.assertTrue(result["passed"])
+        self.assertNotIn((["a-engine"], False), calls)
+
+    def test_a_second_try_that_ran_nothing_proves_nothing(self):
+        broken = lambda packages, patched, _: (False, FAILS) if "a-engine" in packages and patched else (True, "")
+        for alone in ((True, "test result: ok. 0 passed; 0 failed\n"), (False, NO_BUILD)):
+            result, _ = self.run_with(broken, alone=alone)
+            self.assertEqual(result["failed"], ["a::one", "a::two"])
 
     def test_an_app_that_never_builds_here_is_ignored_but_not_a_library(self):
         for part, passed in (("a-web", True), ("a-engine", False)):

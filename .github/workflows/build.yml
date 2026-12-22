@@ -36,11 +36,17 @@ jobs:
       - name: Test the tools
         run: |
           set -euo pipefail
-          python3 -I tools/rules_test.py
-          python3 -I tools/publish_test.py
-          python3 -I tools/test_patch_test.py
-          python3 -I tools/start_check_test.py
-          python3 -I tools/change_check_test.py
+          # All at the same time: every app waits for these.
+          running=()
+          for test in rules publish test_patch start_check change_check; do
+            python3 -I "tools/${test}_test.py" &
+            running+=($!)
+          done
+          failed=0
+          for id in "${running[@]}"; do
+            wait "$id" || failed=1
+          done
+          exit "$failed"
       - name: Look for apps to build
         id: look
         env:

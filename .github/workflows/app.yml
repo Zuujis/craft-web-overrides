@@ -55,10 +55,12 @@ jobs:
           overwrite: true
           retention-days: 1
 
+  # On ARM: its four cores are whole ones, where the other machines have two that count double. What is built is
+  # WebAssembly, the same for every computer.
   build:
     needs: original
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 200
     continue-on-error: true
     permissions:
@@ -84,18 +86,19 @@ jobs:
           pattern: original-${{ inputs.app }}
 
       - name: Free disk space
+        # Goes on beside the next steps: it takes over a minute.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
       - name: Install trunk
         run: |
           set -euo pipefail
-          # The version and checksum storytold's install-trunk action uses.
-          sum=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b
+          # The version storytold's install-trunk action uses, for ARM.
+          sum=b1d8e60e454f7fc182d9a4d95d1506ffbae947d8ba90f8f6f02da93b60f980f9
           mkdir -p "$RUNNER_TEMP/bin"
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$RUNNER_TEMP/trunk.tar.gz" \
-            "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz"
+            "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-aarch64-unknown-linux-gnu.tar.gz"
           echo "$sum  $RUNNER_TEMP/trunk.tar.gz" | sha256sum -c -
           tar -xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/trunk.tar.gz" trunk
           echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
@@ -143,11 +146,16 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Tests everything our fixes change, beside the build. Nothing is published unless they pass.
+  # Tests everything our fixes change, beside the build, in two parts at the same time. Nothing is published unless both
+  # pass. The part with browser tests needs a machine that has Chrome, which the ARM ones lack.
   test:
     needs: original
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [libraries, app]
+    runs-on: ${{ matrix.part == 'libraries' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 240
     continue-on-error: true
     permissions:
@@ -155,6 +163,7 @@ jobs:
     env:
       APP: ${{ inputs.app }}
       FORCE: ${{ inputs.force }}
+      PART: ${{ matrix.part }}
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -167,9 +176,10 @@ jobs:
           pattern: original-${{ inputs.app }}
 
       - name: Free disk space
+        # Goes on beside the next steps: it takes over a minute.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
 
       - name: Prepare
         id: prepare
@@ -196,13 +206,13 @@ jobs:
 
       - name: Test
         if: steps.prepare.outputs.build == 'true'
-        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test
+        run: tools/build.sh "$APP" "$RUNNER_TEMP/src" "$RUNNER_TEMP/out" test "$PART"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tests-${{ inputs.app }}
-          path: ${{ runner.temp }}/out/tests.json
+          name: tests-${{ inputs.app }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/out/tests-${{ matrix.part }}.json
           if-no-files-found: ignore
           # So a job that is run again can hand over its new result.
           overwrite: true
@@ -295,7 +305,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/tests
-          pattern: tests-${{ inputs.app }}
+          pattern: tests-${{ inputs.app }}-*
+          merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/start

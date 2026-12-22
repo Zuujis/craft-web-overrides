@@ -2,7 +2,7 @@
 # Builds one prepared app's web zip the way storytold's release `web` job does.
 #
 #   tools/build.sh <app> <checkout prepared by prepare.py> <result dir>
-#   tools/build.sh <app> <checkout prepared by prepare.py> <result dir> test
+#   tools/build.sh <app> <checkout prepared by prepare.py> <result dir> test <libraries|app>
 #
 # Needs git, trunk and rustup. The zip is copied into <result dir>. With `test`, nothing is built for the web: the
 # crates the patch touches are tested with the same toolchain, translations, fonts and libraries (test_patch.py).
@@ -80,7 +80,12 @@ prefix=$(printf '%s' "$app" | tr '[:lower:]' '[:upper:]')
 version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$out/result.json")
 BUILD_DATE=$(date -u +%Y-%m-%d)
 BUILD_SHA=$(git rev-parse HEAD)
-export BUILD_DATE BUILD_SHA "${prefix}_VERSION=$version" "${prefix}_BUILD_DATE=$BUILD_DATE" "${prefix}_BUILD_SHA=$BUILD_SHA"
+# Not for the tests: with these an app takes itself for an installed copy, and VectorCraft's tests then miss the fonts.
+if [ "$mode" != test ]; then
+  export BUILD_DATE BUILD_SHA "${prefix}_VERSION=$version" "${prefix}_BUILD_DATE=$BUILD_DATE" "${prefix}_BUILD_SHA=$BUILD_SHA"
+fi
+# PDFCraft asks for 1, which compiles each crate on a single core. The other apps use 16.
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 # The wasm is public: keep this machine's folders out of it.
 export CARGO_INCREMENTAL=0
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$src=/build/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/build/cargo"
@@ -123,7 +128,7 @@ fi
 if [ "$mode" = test ]; then
   # Panics still name their file and line without debug info, and the binaries fit the disk.
   export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_STRIP=symbols
-  python3 -I "$tools/test_patch.py" run "$src" "$out"
+  python3 -I "$tools/test_patch.py" run "$src" "$out" "$5"
   exit
 fi
 

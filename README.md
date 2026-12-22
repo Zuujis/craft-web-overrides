@@ -45,7 +45,7 @@ app, except the apps listed in [`manifest.json`](manifest.json), which it serves
    [`tools/check_imports.py`](tools/check_imports.py) then checks that every script the app loads is in the zip.
    Beside the build, [`tools/test_patch.py`](tools/test_patch.py) runs the tests of everything our fixes change: the
    app's library crates, its web part, and our own code in the libraries it uses (some of those tests run in headless
-   Chrome). A test that also fails on storytold's release without the patch is ignored.
+   Chrome). They run in two parts, each on its own machine. A test that fails is run again on its own, and one that also fails on storytold's release without the patch is ignored.
    Then [`tools/start_check.py`](tools/start_check.py) opens the built app in headless Chrome under the live site's content
    security policy. The app must finish loading, draw its window, and still be drawing after some clicks and keys and
    in a new document, and start again when the page is reloaded, with no crash. Pictures of each step are kept with the run.
