@@ -193,8 +193,8 @@
       }
     ],
     "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/vectorcraft-0.27.0-z2f2888f2",
-    "sha256": "a30934f6e9cac870ed307eb1079eeb6060afbc058fcb420d79b9d15a87652330",
-    "source": "0b338bc8e9844733eb7fcc1c4706824a1323d188",
+    "sha256": "4abdc6e44819ab568360dc1fecd3b72ce4b0803d41557c72c3b24c7404a9944e",
+    "source": "22646ef25165cbf17b1f04bee645fc11415742dd",
     "upstream_tag": "v0.27.0",
     "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/vectorcraft-0.27.0-z2f2888f2/vectorcraft-web-0.27.0.zip",
     "version": "0.27.0"
