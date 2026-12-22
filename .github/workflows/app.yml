@@ -321,3 +321,10 @@ jobs:
           START_DIR: ${{ runner.temp }}/start
           CHANGES_DIR: ${{ runner.temp }}/changes
         run: tools/publish.sh "$RUNNER_TEMP/results" "$APP"
+      # Recording why an app failed also counts as done above, and a green "publish" then reads as if it was published.
+      - name: Was it published?
+        run: |
+          if jq -e --arg app "$APP" 'has($app)' failing.json >/dev/null; then
+            echo "::error::NOT published: $(grep -F "| $APP |" STATUS.md | head -1)"
+            exit 1
+          fi

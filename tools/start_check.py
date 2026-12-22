@@ -120,6 +120,9 @@ class Files(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Content-Security-Policy", POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.path.split("?")[0].endswith(("/", ".html")):
+            # The page names its build's files. A kept page of another release would ask for files this one lacks.
+            self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
     def log_message(self, *args):

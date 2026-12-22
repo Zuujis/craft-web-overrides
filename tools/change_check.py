@@ -148,6 +148,13 @@ class PdfCraft(App):
         tab.press(ENTER)
 
 
+class VectorCraft(App):
+    """Offers its copies in storytold's shared recovery dialog, one document at a time; Enter means Recover."""
+
+    def recover(self, tab, marker="Marker one"):
+        tab.press(ENTER)
+
+
 class ByHand(App):
     """An app whose page offers no commands: worked with keyboard and mouse. Its only sign of an unsaved document is that
     it asks before leaving, so its checks can't tell one document from another."""
@@ -197,7 +204,7 @@ const open = (await w.docInspect()).documents.find((d) => d.active);
 for (let pages = open.pages; pages < (m === "Marker two" ? 3 : 2); pages++) await x('page.insert_blank', {});
 """, new="await x('create.blank', {});",
              query="?control=1"),
-    App("vectorcraft", """
+    VectorCraft("vectorcraft", """
 await x('shape.rectangle', {x: 40, y: 40, width: 90, height: 60});
 await x('layer.setProps', {name: m});
 """, "return JSON.stringify([await w.docInspect(), await x('layer.list', {}).catch(() => 0)]).includes(m);",
