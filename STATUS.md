@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-22 23:52 UTC.
+Last run 2026-12-23 00:00 UTC.
 
 | App | Result |
 | --- | --- |
@@ -13,7 +13,7 @@ Last run 2026-12-22 23:52 UTC.
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
 | photocraft | built photocraft-0.24.6-z77ed04dc |
 | soundcraft | built soundcraft-0.21.0-ze86a3d69 |
-| vectorcraft | built vectorcraft-0.27.0-z2f2888f2 |
+| vectorcraft | unchanged: 0.27.0-z2f2888f2 |
 | wordcraft | built wordcraft-0.21.0-zc262411d |
 
 ## Served
