@@ -200,8 +200,8 @@
     "version": "0.27.0"
   },
   "wordcraft": {
-    "dir": "0.21.0-zc262411d",
-    "id": "c262411d",
+    "dir": "0.22.0-zbc5cbee8",
+    "id": "bc5cbee8",
     "patches": [
       {
         "patch": "rules/wordcraft.toml",
@@ -212,11 +212,11 @@
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.21.0-zc262411d",
-    "sha256": "40375f993a2fd05d5013b2be8031783be40f0d7ecde39159a43afc8ac92c7ba3",
-    "source": "3d72f4b0231a4c9c419334aa4f226d6f70e55192",
-    "upstream_tag": "v0.21.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/wordcraft-0.21.0-zc262411d/wordcraft-web-0.21.0.zip",
-    "version": "0.21.0"
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.22.0-zbc5cbee8",
+    "sha256": "7326f3cb8771490bed02502e5c149834c5c9c5e0b0d7068409067ceeea536f35",
+    "source": "be0f6d4be791a7743ee8d52a89f14aaeed6e24dc",
+    "upstream_tag": "v0.22.0",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/wordcraft-0.22.0-zbc5cbee8/wordcraft-web-0.22.0.zip",
+    "version": "0.22.0"
   }
 }
