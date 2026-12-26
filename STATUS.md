@@ -1,11 +1,11 @@
 # Status
 
-Last run 2026-12-24 12:21 UTC.
+Last run 2026-12-26 11:18 UTC.
 
 | App | Result |
 | --- | --- |
 | cadcraft | built cadcraft-0.22.1-zb116b60b |
-| deckcraft | built deckcraft-0.20.0-z98482947 |
+| deckcraft | failed: no result (see the run log); still serving 0.20.0-z98482947 |
 | designcraft | built designcraft-0.23.0-zd2ccb75f |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
 | filmcraft | built filmcraft-0.21.1-zace19cb9 |
