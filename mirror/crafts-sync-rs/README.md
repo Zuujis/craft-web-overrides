@@ -1,9 +1,8 @@
 # crafts-sync (Rust)
 
-Rust replacement for `mirror/crafts-sync` (bash + python3 + curl + unzip + gzip + brotli). Same behaviour, one
-static-ish binary, no other tools needed. Run every 15 minutes by `systemd/crafts-sync.timer` as user `crafts`.
+Brings the web builds of the craft apps to the server that serves them. One program, no other tools needed. Run every 15 minutes by `systemd/crafts-sync.timer` as user `crafts`.
 
-Environment (same as the bash script): `CRAFTS_ROOT` (default `/srv/crafts`), `CRAFTS_APPS` (space separated),
+Environment: `CRAFTS_ROOT` (default `/srv/crafts`), `CRAFTS_APPS` (space separated),
 `CRAFTS_MANIFEST_URL`.
 
 What a run does, in order:
@@ -25,10 +24,10 @@ What a run does, in order:
 6. Regenerates `www/index.html` (written to `.index.new`, then renamed), and `www/apps/versions.json`: the served version of
    each app and, for one with our patches, the page that says what they change.
 
-Differences from the bash version (all stricter): override zip URLs must be craft-web-overrides release URLs;
+Strict on purpose: override zip URLs must be craft-web-overrides release URLs;
 https only; zip entries that leave the folder, links, and oversized downloads/unpacked trees are refused; files
 are written 0644/0755; the version just made current is never pruned; an unusable manifest entry is skipped
-instead of dropping every override. A failed override (download, sha256, bad zip) is skipped like in bash, so the
+instead of dropping every override. A failed override (download, sha256, bad zip) is skipped, so the
 previous version keeps being served; it does not fall back to the official release (a manifest without the app does).
 
 Build (on Linux):
