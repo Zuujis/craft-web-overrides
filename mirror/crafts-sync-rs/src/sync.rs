@@ -523,6 +523,8 @@ fn write_page(cfg: &Config, overrides: &BTreeMap<String, Override>) -> R<()> {
         .collect();
     put(&www, "sitemap.xml", &page::sitemap(&served))?;
     put(&www, "robots.txt", page::ROBOTS)?;
+    fs::create_dir_all(www.join("apps"))?;
+    put(&www.join("apps"), "versions.json", &page::versions(&served))?;
     put(&www, "index.html", &page::render(&served))
 }
 

@@ -22,7 +22,8 @@ What a run does, in order:
    folders already there), so the site can refuse inline scripts.
 4. Writes `.br` (quality 11) beside every wasm/js/otf/ttf under `apps/` that has none.
 5. Fetches each app's icon into `www/icons/<app>.png` when the old one is over a day old (PNG magic checked).
-6. Regenerates `www/index.html` (written to `.index.new`, then renamed).
+6. Regenerates `www/index.html` (written to `.index.new`, then renamed), and `www/apps/versions.json`: the served version of
+   each app and, for one with our patches, the page that says what they change.
 
 Differences from the bash version (all stricter): override zip URLs must be craft-web-overrides release URLs;
 https only; zip entries that leave the folder, links, and oversized downloads/unpacked trees are refused; files

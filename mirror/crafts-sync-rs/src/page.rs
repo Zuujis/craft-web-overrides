@@ -17,6 +17,23 @@ pub fn sitemap(served: &[Served]) -> String {
     out.push_str("</urlset>\n");
     out
 }
+
+/// `apps/versions.json`: which version of each app is served, and where to read what our patches change. A page made
+/// elsewhere (the craft site) says it on its cards.
+pub fn versions(served: &[Served]) -> String {
+    let all: serde_json::Map<String, serde_json::Value> = served
+        .iter()
+        .map(|s| {
+            let about = match s.over.filter(|o| o.dir == s.version) {
+                Some(o) => serde_json::json!({ "version": display_version(s.version), "patched": o.release }),
+                None => serde_json::json!({ "version": s.version }),
+            };
+            (s.app.to_owned(), about)
+        })
+        .collect();
+    serde_json::Value::Object(all).to_string()
+}
+
 const TAIL: &str = include_str!("tail.html");
 
 pub struct Info {

@@ -1,0 +1,75 @@
+# Tests and builds crafts-sync (mirror/crafts-sync-rs), the program that brings the apps to a server, for x86_64 and aarch64,
+# and publishes both with their checksums as the release crafts-sync-<commit>. Started by hand only; installs nothing.
+#
+# The build jobs only read. The publish job can write, and runs nothing but the lines below.
+name: crafts-sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crafts-sync
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        working-directory: mirror/crafts-sync-rs
+        run: cargo test --release --locked
+      - name: Build
+        working-directory: mirror/crafts-sync-rs
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          mkdir "$RUNNER_TEMP/out"
+          cp target/release/crafts-sync "$RUNNER_TEMP/out/crafts-sync-$ARCH"
+          cd "$RUNNER_TEMP/out"
+          sha256sum "crafts-sync-$ARCH" | tee "crafts-sync-$ARCH.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crafts-sync-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: crafts-sync-*
+          merge-multiple: true
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum --check --strict crafts-sync-x86_64.sha256 crafts-sync-aarch64.sha256
+          gh release create "crafts-sync-${GITHUB_SHA:0:10}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "crafts-sync ${GITHUB_SHA:0:10}" --notes "Built from $GITHUB_SHA." \
+            crafts-sync-x86_64 crafts-sync-x86_64.sha256 crafts-sync-aarch64 crafts-sync-aarch64.sha256
