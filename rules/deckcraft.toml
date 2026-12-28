@@ -75,13 +75,14 @@ insert = 'self.recovery.tick(&self.app, ctx);'
 
 [[edit]]
 file = "crates/ui-egui/src/**/*.rs"
-in = ['fn save_as_dialog']
-replace = 'Ok(bytes) => dl(&suggested, &bytes),'
+in = ['fn finish_save']
+replace = 'Picked::Downloaded(name) => {'
 with = '''
-Ok(bytes) => {
-                    dl(&suggested, &bytes);
-                    if let Err(e) = deckcraft_engine::cmd::file::mark_saved(&mut self.session, None) {
-                        self.set_status(e.to_string());
-                    }
+Picked::Downloaded(name) => {
+                // What was downloaded is saved. Changes made since then are not.
+                if let Some(snapshot) = transfer.source.document_snapshot()
+                    && let Err(e) = mark_saved_snapshot(&mut self.session, uid, snapshot.clone(), None)
+                {
+                    log::warn!("marking the download as saved: {e}");
                 }
 '''
