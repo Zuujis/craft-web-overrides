@@ -24,8 +24,8 @@
     "version": "0.22.1"
   },
   "deckcraft": {
-    "dir": "0.20.0-z98482947",
-    "id": "98482947",
+    "dir": "0.21.0-zb590d829",
+    "id": "b590d829",
     "patches": [
       {
         "patch": "rules/deckcraft.toml",
@@ -36,12 +36,12 @@
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.20.0-z98482947",
-    "sha256": "d62828a8104b8ea92f11bfb32114d4b86ea9b4314c8581c9c3123f589fa53c95",
-    "source": "79095ca972cd5f151b2f4bfed876ed7f0c49f4b7",
-    "upstream_tag": "v0.20.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/deckcraft-0.20.0-z98482947/deckcraft-web-0.20.0.zip",
-    "version": "0.20.0"
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.21.0-zb590d829",
+    "sha256": "185ffc85a17ef161753417cc73ac0fc41c0d396ccbc41bea330431e5427cee71",
+    "source": "c0d42e72f2bc7deb8b4a66f91c9bd0c82baacdd2",
+    "upstream_tag": "v0.21.0",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/deckcraft-0.21.0-zb590d829/deckcraft-web-0.21.0.zip",
+    "version": "0.21.0"
   },
   "designcraft": {
     "dir": "0.23.0-zd2ccb75f",
