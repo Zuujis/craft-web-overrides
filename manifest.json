@@ -140,23 +140,27 @@
     "version": "0.23.2"
   },
   "photocraft": {
-    "dir": "0.25.0-zc4960bc2",
-    "id": "c4960bc2",
+    "dir": "0.25.0-z6d87d607",
+    "id": "6d87d607",
     "patches": [
       {
         "patch": "rules/photocraft.toml",
         "why": "The web build never autosaved: no recovery storage, and an idle page draws no frames so the autosave tick never ran; a reload or crashed tab lost unsaved documents (storytold/photocraft#6615). Uses craft-web-recovery from the craft-libs override."
       },
       {
+        "patch": "rules/photocraft-host.toml",
+        "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes"
+      },
+      {
         "patch": "Zuujis/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.25.0-zc4960bc2",
-    "sha256": "85633da1b7eb6d20d740450ed7c3566cc3f42885439d4986442fb21e123a1df2",
-    "source": "31d93c491e444cfa3726d3294e1531393faf4edc",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.25.0-z6d87d607",
+    "sha256": "5881e5541ab97723c1b2a0434c79cc1b11da5916efa46219d0fec28706960eaa",
+    "source": "6c13fc5c245f57462b5935d20ad732b5b079b827",
     "upstream_tag": "v0.25.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.25.0-zc4960bc2/photocraft-web-0.25.0.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/photocraft-0.25.0-z6d87d607/photocraft-web-0.25.0.zip",
     "version": "0.25.0"
   },
   "soundcraft": {

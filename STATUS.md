@@ -1,6 +1,6 @@
 # Status
 
-Last run 2026-12-29 18:07 UTC.
+Last run 2026-12-29 18:18 UTC.
 
 | App | Result |
 | --- | --- |
@@ -11,7 +11,7 @@ Last run 2026-12-29 18:07 UTC.
 | filmcraft | built filmcraft-0.21.1-zace19cb9 |
 | gridcraft | built gridcraft-0.20.0-ze6153f65 |
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
-| photocraft | built photocraft-0.25.0-zc4960bc2 |
+| photocraft | built photocraft-0.25.0-z6d87d607 |
 | soundcraft | built soundcraft-0.21.0-z37383a24 |
 | vectorcraft | built vectorcraft-0.27.0-z02b32dab |
 | wordcraft | built wordcraft-0.22.0-zbc5cbee8 |
@@ -25,7 +25,7 @@ Last run 2026-12-29 18:07 UTC.
 - **filmcraft** 0.21.1-zace19cb9 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-zace19cb9)): rules/filmcraft.toml
 - **gridcraft** 0.20.0-ze6153f65 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/gridcraft-0.20.0-ze6153f65)): rules/gridcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **pdfcraft** 0.23.2-z75b8a23a ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/pdfcraft-0.23.2-z75b8a23a)): patches/pdfcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0
-- **photocraft** 0.25.0-zc4960bc2 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.25.0-zc4960bc2)): rules/photocraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
+- **photocraft** 0.25.0-z6d87d607 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/photocraft-0.25.0-z6d87d607)): rules/photocraft.toml; rules/photocraft-host.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **soundcraft** 0.21.0-z37383a24 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-z37383a24)): rules/soundcraft.toml; rules/soundcraft-host.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **vectorcraft** 0.27.0-z02b32dab ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/vectorcraft-0.27.0-z02b32dab)): patches/vectorcraft.patch; rules/vectorcraft-host.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **wordcraft** 0.22.0-zbc5cbee8 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/wordcraft-0.22.0-zbc5cbee8)): rules/wordcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
