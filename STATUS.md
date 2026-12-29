@@ -1,13 +1,13 @@
 # Status
 
-Last run 2026-12-29 17:43 UTC.
+Last run 2026-12-29 17:44 UTC.
 
 | App | Result |
 | --- | --- |
 | cadcraft | built cadcraft-0.22.1-zb116b60b |
 | deckcraft | built deckcraft-0.21.0-zb590d829 |
 | designcraft | built designcraft-0.23.0-z03d719fa |
-| effectcraft | built effectcraft-0.27.0-za43f688b |
+| effectcraft | failed: our fixes don't work: works_in_a_page; still serving 0.27.0-za43f688b |
 | filmcraft | built filmcraft-0.21.1-zace19cb9 |
 | gridcraft | built gridcraft-0.20.0-ze6153f65 |
 | pdfcraft | built pdfcraft-0.23.2-z75b8a23a |
