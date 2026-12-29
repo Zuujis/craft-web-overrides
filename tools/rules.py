@@ -8,7 +8,8 @@ A rules file is TOML. All paths are inside the checkout, except `from`, which is
 - `[[already]]`: `file` (may be a glob) and `text`. When any of these is found, the release has the fix, and nothing is done.
 - `[[add]]`: `file` (a new file), and `from`, our file to put there.
 - `[[dependency]]`: `file` (a Cargo.toml), `table` (its header without the brackets), and `line`. A crate the table or
-  [dependencies] already has is left alone.
+  [dependencies] already has is left alone. `{craft-libs}` in the line stands for the commit of storytold's craft-libs
+  that the release's own Cargo.toml uses most.
 - `[[edit]]`: `file` (may be a glob: the place must be in exactly one of the files), optionally `in`, and one of:
   - `before`, `after` with `insert`: new lines before a statement or item (and the attributes and comments on it), or
     after it;
@@ -24,7 +25,7 @@ and `replace` work.
 
 Anything that is not found, or is found twice, is an error: the fix is never half added.
 """
-import glob, os, re, sys, tomllib
+import collections, glob, os, re, sys, tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.path.join(os.path.dirname(HERE), "rules")
@@ -225,6 +226,16 @@ def edit_lines(text, rule):
     raise NoPlace(f"not found: {' or '.join(places(rule[kind]))}")
 
 
+def craft_libs_commit(src):
+    """The commit of storytold's craft-libs that the release takes most of its library crates from."""
+    crates = tomllib.loads(read(inside(src, "Cargo.toml"))).get("workspace", {}).get("dependencies", {}).values()
+    commits = collections.Counter(crate["rev"] for crate in crates if isinstance(crate, dict) and "rev" in crate
+                                  and crate.get("git", "").removesuffix(".git") == "https://github.com/storytold/craft-libs")
+    if not commits:
+        raise NoPlace("the release names no commit of craft-libs")
+    return commits.most_common(1)[0][0]
+
+
 def add_dependency(text, rule):
     name = next(iter(tomllib.loads(rule["line"])))
     header = f"[{rule['table']}]"
@@ -333,6 +344,8 @@ def apply(rules_path, src):
                     path = inside(src, rule["file"])
                     if not os.path.isfile(path):
                         raise NoPlace("no such file")
+                    if "{craft-libs}" in rule["line"]:
+                        rule = {**rule, "line": rule["line"].replace("{craft-libs}", craft_libs_commit(src))}
                     write(path, add_dependency(read(path), rule))
                 else:
                     edit(src, rule, added)

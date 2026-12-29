@@ -1,0 +1,81 @@
+# Zuujis Files opens documents in the app and stores what it saves: the messages every Craft app's web build speaks
+# with the page that frames it (craft-web-host in storytold's craft-libs). rules/host/host.rs is the same for every app.
+
+[[already]]
+file = "apps/photocraft-web/Cargo.toml"
+text = "craft-web-host"
+
+[[already]]
+file = "apps/photocraft-web/src/**/*.rs"
+text = "web_host::"
+
+[[add]]
+file = "apps/photocraft-web/src/host.rs"
+from = "host/host.rs"
+
+[[dependency]]
+file = "apps/photocraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "{craft-libs}" }'''
+
+[[edit]]
+file = "apps/photocraft-web/src/main.rs"
+before = 'mod web;'
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod host;
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+crate::host::connect("photocraft", &canvas, &["pcraft", "psd", "psb"]);
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebShell {'
+insert = '''
+{
+    let (files, ctx) = (inbox.clone(), cc.egui_ctx.clone());
+    crate::host::listen(move |name, bytes| {
+        files.lock().unwrap_or_else(PoisonError::into_inner).push((name, bytes));
+        ctx.request_repaint();
+    });
+}
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+# The page that hosts the app keeps a file until it is stored, which a download can't promise.
+in = ['fn services']
+replace = 'write_unconfirmed: true'
+with = 'write_unconfirmed: !crate::host::hosted()'
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn ui']
+after = 'self.app.ui_frame(ui, frame);'
+insert = '''
+crate::host::dirty(self.app.has_unsaved_work());
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+in = ['fn download']
+at = "start"
+insert = '''
+if let Some(sent) = crate::host::save(path, bytes) {
+    return sent;
+}
+'''
+
+[[edit]]
+file = "apps/photocraft-web/src/**/*.rs"
+before = 'if let Some(el) = document.get_element_by_id("photocraft_loading") {'
+insert = '''
+if let Err(e) = &result {
+    crate::host::failed(&format!("PhotoCraft failed to start: {e:?}"));
+}
+'''

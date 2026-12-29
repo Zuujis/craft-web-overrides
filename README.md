@@ -73,6 +73,10 @@ Use rules when the fix is new code plus a few lines that hook it up. [`tools/rul
 format; `python3 tools/rules_test.py` tests it. Give each rules file an `already` that recognizes storytold's own
 version of the fix.
 
+Some web builds don't speak the messages of storytold's `craft-web-host` yet, with which a page that frames an app opens
+files in it and stores what it saves. `rules/<app>-host.toml` adds them; [`rules/host/host.rs`](rules/host/host.rs) is the same
+for every app, and the check `works_in_a_page` tries it. The rules drop out by themselves once a release has its own.
+
 A fix that rewrites existing code is a patch file. To make one, change storytold's release checkout (`tools/prepare.py` leaves one) and save `git diff --binary --full-index <tag>`
 in `patches/<app>.patch`; keep the change based on storytold's `main` so it can also go upstream as a PR.
 

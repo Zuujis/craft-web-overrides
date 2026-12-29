@@ -1,0 +1,20 @@
+# A file from the page that frames the app keeps its name, so that Save writes it back. storytold's release has this as a
+# setting that is off (File Handling, hostSaveInPlace); with it off, the first Save asks for a name and makes a second file.
+# The web build keeps no settings, so this is only its value at the start.
+
+[[already]]
+file = "crates/engine/src/prefs.rs"
+text = "host_save_in_place: true"
+
+[[already]]
+file = "apps/vectorcraft-web/src/**/*.rs"
+text = "host_save_in_place"
+
+[[edit]]
+file = "apps/vectorcraft-web/src/**/*.rs"
+before = 'app.adopt_context(ctx);'
+insert = '''
+if host.bridge.is_some() {
+    app.session.prefs.host_save_in_place = true;
+}
+'''

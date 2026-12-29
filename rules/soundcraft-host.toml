@@ -1,0 +1,89 @@
+# Zuujis Files opens documents in the app and stores what it saves: the messages every Craft app's web build speaks
+# with the page that frames it (craft-web-host in storytold's craft-libs). rules/host/host.rs is the same for every app.
+
+[[already]]
+file = "apps/soundcraft-web/Cargo.toml"
+text = "craft-web-host"
+
+[[already]]
+file = "apps/soundcraft-web/src/**/*.rs"
+text = "web_host::"
+
+[[add]]
+file = "apps/soundcraft-web/src/host.rs"
+from = "host/host.rs"
+
+[[dependency]]
+file = "apps/soundcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "{craft-libs}" }'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/main.rs"
+before = 'mod web;'
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod host;
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+crate::host::connect("soundcraft", &canvas, &["scraftz", "scraft"]);
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+replace = 'if query().contains("empty")'
+with = 'if crate::host::hosted() || query().contains("empty")'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'struct WebShell'
+insert = '''
+/// Where files wait for the next frame. The files of a page that hosts the app come here too.
+fn inbox(ctx: &egui::Context) -> Inbox {
+    let inbox = Inbox::default();
+    let (files, ctx) = (inbox.clone(), ctx.clone());
+    crate::host::listen(move |name, bytes| {
+        files.borrow_mut().push((Purpose::of(&name), name, bytes));
+        ctx.request_repaint();
+    });
+    inbox
+}
+
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['Box::new(WebShell {']
+replace = 'inbox: Rc::default()'
+with = 'inbox: inbox(&cc.egui_ctx)'
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn ui']
+after = 'self.app.ui(ui);'
+insert = '''
+crate::host::dirty(self.app.engine.is_dirty());
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+in = ['fn download']
+at = "start"
+insert = '''
+if let Some(sent) = crate::host::save(name, bytes) {
+    return sent;
+}
+'''
+
+[[edit]]
+file = "apps/soundcraft-web/src/**/*.rs"
+before = 'if let Some(el) = document.get_element_by_id(LOADING_ID) {'
+insert = '''
+if let Err(e) = &result {
+    crate::host::failed(&format!("SoundCraft failed to start: {e:?}"));
+}
+'''

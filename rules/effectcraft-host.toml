@@ -1,0 +1,69 @@
+# Zuujis Files opens documents in the app and stores what it saves: the messages every Craft app's web build speaks
+# with the page that frames it (craft-web-host in storytold's craft-libs). rules/host/host.rs is the same for every app.
+
+[[already]]
+file = "apps/effectcraft-web/Cargo.toml"
+text = "craft-web-host"
+
+[[already]]
+file = "apps/effectcraft-web/src/**/*.rs"
+text = "web_host::"
+
+[[add]]
+file = "apps/effectcraft-web/src/host.rs"
+from = "host/host.rs"
+
+[[dependency]]
+file = "apps/effectcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "{craft-libs}" }'''
+
+[[edit]]
+file = "apps/effectcraft-web/src/lib.rs"
+before = 'pub mod api;'
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod host;
+'''
+
+[[edit]]
+file = "apps/effectcraft-web/src/**/*.rs"
+after = 'install_canvas_shortcuts(&canvas);'
+insert = '''
+crate::host::connect("effectcraft", &canvas, &["ecproj"]);
+'''
+
+[[edit]]
+file = "apps/effectcraft-web/src/**/*.rs"
+# The page sends the project to open: not the last visit's, and not the demo.
+replace = 'let empty = query_flag("empty");'
+with = 'let empty = crate::host::hosted() || query_flag("empty");'
+
+[[edit]]
+file = "apps/effectcraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebApp {'
+insert = '''
+crate::host::listen(|name, bytes| {
+    let path = files::path_for(&name);
+    files::put(&path, bytes.into());
+    post(move |app| open_or_import(app, vec![path]));
+});
+'''
+
+[[edit]]
+file = "apps/effectcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebApp', 'fn ui']
+after = 'self.app.ui(ui, frame);'
+insert = '''
+crate::host::dirty(self.app.session.is_dirty());
+'''
+
+[[edit]]
+file = "apps/effectcraft-web/src/**/*.rs"
+in = ['pub fn download']
+at = "start"
+insert = '''
+if let Some(sent) = crate::host::save(name, data) {
+    return sent.map_err(|e| JsValue::from_str(&e));
+}
+'''

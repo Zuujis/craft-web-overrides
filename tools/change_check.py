@@ -642,9 +642,125 @@ def safari_survives_refresh(bench, _):
         bench.returns(page)
 
 
+# A page of the same address that frames the app, as Zuujis Files does through craft.zuujis.com: it keeps the messages
+# of the app, and gives the app a file. Files travel through WebDriver as base64.
+FRAME = """
+document.documentElement.innerHTML = "<body style='margin:0'></body>";
+window.heard = [];
+if (!window.listens) addEventListener("message", ({data}) => {
+  if (typeof data?.type !== "string") return;
+  const bytes = data.bytes && new Uint8Array(data.bytes.buffer ?? data.bytes, data.bytes.byteOffset ?? 0, data.bytes.byteLength);
+  let text = "";
+  if (bytes) for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  window.heard.push({kind: data.type.split(":")[1], name: data.name, dirty: data.dirty, saveAs: data.saveAs, error: data.error, file: btoa(text)});
+});
+window.listens = true;
+const frame = document.createElement("iframe");
+frame.src = "/?host=parent";
+frame.style = "border:0;width:100vw;height:100vh;display:block";
+document.body.append(frame);
+"""
+
+
+class Framed:
+    """The app in a page that hosts it. Used as a context, it works the app itself; outside it, the page around it."""
+
+    def __init__(self, bench, tab):
+        self.bench, self.tab = bench, tab
+        # Any page of this address does; one that isn't there is the lightest.
+        tab.call("POST", "/url", {"url": f"http://127.0.0.1:{bench.server.server_port}/no-such-page"})
+        tab.run(FRAME)
+        self.wait("ready", start_check.START_SECONDS)
+
+    def __enter__(self):
+        frame = self.tab.call("POST", "/element", {"using": "css selector", "value": "iframe"})
+        self.tab.call("POST", "/frame", {"id": frame})
+
+    def __exit__(self, *_):
+        self.tab.call("POST", "/frame", {"id": None})
+
+    def heard(self, kind, **fields):
+        """The newest message of this kind with these fields, or None."""
+        messages = [m for m in self.tab.run("return window.heard;") if m["kind"] == kind]
+        return next((m for m in reversed(messages) if all(m.get(key) == value for key, value in fields.items())), None)
+
+    def wait(self, kind, seconds=20, **fields):
+        begin = time.monotonic()
+        while time.monotonic() - begin < seconds:
+            message = self.heard(kind, **fields)
+            if message:
+                return message
+            time.sleep(1)
+        raise Failed(f"the page around the app never heard {kind!r} {fields or ''}")
+
+    def forget(self):
+        self.tab.run("window.heard = [];")
+
+    def open(self, name, file):
+        self.tab.run(f"""
+const bytes = Uint8Array.from(atob({json.dumps(file)}), (c) => c.charCodeAt(0));
+frames[0].postMessage({{type: {json.dumps(self.bench.app.name + ":open")}, name: {json.dumps(name)}, bytes: bytes.buffer}}, location.origin, [bytes.buffer]);
+""")
+
+    def edit(self, marker):
+        with self:
+            self.bench.app.edit(self.tab, marker)
+        self.wait("dirty", dirty=True)
+
+    def save(self):
+        """Saves as a person does. Enter is for the dialog some apps show first."""
+        with self:
+            self.bench.app.save(self.tab)
+        for last in (False, True):
+            try:
+                return self.wait("save", 12)
+            except Failed:
+                if last:
+                    raise
+                with self:
+                    self.tab.press(ENTER)
+
+
+def works_in_a_page(bench, tab):
+    """A page that frames the app gets what it saves, and the app opens the file again and saves it under its own name."""
+    app = bench.app
+    page = Framed(bench, tab)
+    time.sleep(3)
+    with page:
+        app.new(tab)
+    page.edit("Marker one")
+    first = page.save()
+    if not first["file"]:
+        raise Failed(f"{first['name']} was saved empty")
+    page.wait("dirty", dirty=False)
+    if any(not name.startswith(".") for name in os.listdir(bench.downloads)):
+        raise Failed("the browser downloaded the file as well")
+    bench.picture(tab, "saved")
+
+    page = Framed(bench, tab)
+    time.sleep(3)
+    name = "From the page." + first["name"].rsplit(".", 1)[-1]
+    page.open(name, first["file"])
+    if not isinstance(app, ByHand):
+        def there():
+            with page:
+                return app.has(tab, "Marker one")
+        until(there, 30, "the file from the page did not open")
+    time.sleep(3)
+    refused = page.heard("failed")
+    if refused:
+        raise Failed(f"the app refused its own file: {refused['error']}")
+    bench.picture(tab, "opened")
+    page.forget()
+    page.edit("Marker two")
+    second = page.save()
+    if second["name"] != name or second["saveAs"]:
+        raise Failed(f"{name} was saved as {second['name']!r} (saveAs {second['saveAs']})")
+
+
 CHECKS = {check.__name__: check for check in (
     asks_before_leaving, survives_refresh, survives_crash, saves_when_hidden, second_tab, forgotten_after_save, keeps_older_copies,
-    opens_dwg, starts, shaders_fit_safari, safari_survives_refresh)}
+    opens_dwg, works_in_a_page, starts, shaders_fit_safari, safari_survives_refresh)}
 WITHOUT_CHROME = {shaders_fit_safari, safari_survives_refresh}
 
 

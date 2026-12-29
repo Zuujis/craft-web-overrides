@@ -1,0 +1,76 @@
+# Zuujis Files opens documents in the app and stores what it saves: the messages every Craft app's web build speaks
+# with the page that frames it (craft-web-host in storytold's craft-libs). rules/host/host.rs is the same for every app.
+
+[[already]]
+file = "apps/designcraft-web/Cargo.toml"
+text = "craft-web-host"
+
+[[already]]
+file = "apps/designcraft-web/src/**/*.rs"
+text = "web_host::"
+
+[[add]]
+file = "apps/designcraft-web/src/host.rs"
+from = "host/host.rs"
+
+[[dependency]]
+file = "apps/designcraft-web/Cargo.toml"
+table = "target.'cfg(target_arch = \"wasm32\")'.dependencies"
+line = '''craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "{craft-libs}" }'''
+
+[[edit]]
+file = "apps/designcraft-web/src/main.rs"
+before = 'mod web;'
+insert = '''
+#[cfg(target_arch = "wasm32")]
+mod host;
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+before = 'let mut options = eframe::WebOptions::default();'
+insert = '''
+crate::host::connect("designcraft", &canvas, &["designcraft", "idml"]);
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+before = 'Ok(Box::new(WebShell {'
+insert = '''
+{
+    let (files, ctx) = (inbox.clone(), cc.egui_ctx.clone());
+    crate::host::listen(move |name, bytes| {
+        let request = ImportRequest { purpose: "open".into(), ..Default::default() };
+        files.lock().unwrap_or_else(|e| e.into_inner()).push(ImportedFile { request, name, bytes });
+        ctx.request_repaint();
+    });
+}
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['impl eframe::App for WebShell', 'fn ui']
+after = 'let _ = self.graphics.run_if_healthy(|| self.app.ui(ui));'
+insert = '''
+crate::host::dirty(self.app.session.documents().iter().any(|d| d.is_dirty()));
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['fn download']
+at = "start"
+insert = '''
+if let Some(sent) = crate::host::save(path, bytes) {
+    return sent;
+}
+'''
+
+[[edit]]
+file = "apps/designcraft-web/src/**/*.rs"
+in = ['pub fn start()']
+before = 'match result {'
+insert = '''
+if let Err(e) = &result {
+    crate::host::failed(&format!("DesignCraft failed to start: {e:?}"));
+}
+'''

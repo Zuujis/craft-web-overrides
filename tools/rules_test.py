@@ -1,5 +1,5 @@
 """python3 tools/rules_test.py"""
-import os, sys, unittest
+import os, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rules  # noqa: E402
@@ -80,6 +80,23 @@ class Dependency(unittest.TestCase):
     def test_no_table(self):
         with self.assertRaisesRegex(rules.NoPlace, "no table"):
             self.add('c = "1"', "target.'cfg(y)'.dependencies")
+
+
+class CraftLibs(unittest.TestCase):
+    def commit(self, crates):
+        with tempfile.TemporaryDirectory() as src:
+            with open(os.path.join(src, "Cargo.toml"), "w") as f:
+                f.write("[workspace.dependencies]\n" + crates)
+            return rules.craft_libs_commit(src)
+
+    def test_the_commit_most_crates_use(self):
+        line = '%s = { git = "https://github.com/storytold/%s", rev = "%s" }\n'
+        crates = [("a", "craft-libs", "1"), ("b", "craft-libs", "2"), ("c", "craft-libs", "2"), ("d", "x", "3"), ("e", "x", "3"), ("f", "x", "3")]
+        self.assertEqual(self.commit("".join(line % crate for crate in crates)), "2")
+
+    def test_a_release_without_it(self):
+        with self.assertRaisesRegex(rules.NoPlace, "no commit"):
+            self.commit('a = "1"\n')
 
 
 class Lines(unittest.TestCase):

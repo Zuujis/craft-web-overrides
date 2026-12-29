@@ -25,6 +25,13 @@
             "shaders_fit_safari",
             "second_tab"
           ]
+        },
+        {
+          "rules": "rules/effectcraft-host.toml",
+          "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes",
+          "checks": [
+            "works_in_a_page"
+          ]
         }
       ]
     },
@@ -43,6 +50,13 @@
           "why": "The v0.24.6 package left out app/snippets, so the page never finished loading; this is upstream's own fix (storytold/photocraft#17118).",
           "checks": [
             "starts"
+          ]
+        },
+        {
+          "rules": "rules/photocraft-host.toml",
+          "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes",
+          "checks": [
+            "works_in_a_page"
           ]
         }
       ]
@@ -70,6 +84,13 @@
             "second_tab",
             "forgotten_after_save",
             "keeps_older_copies"
+          ]
+        },
+        {
+          "rules": "rules/vectorcraft-host.toml",
+          "why": "A drawing that Zuujis Files opened lost its name: Save asked for one and made a second file, because the setting that keeps it (hostSaveInPlace) is off. In a page that frames the app a file now keeps its name",
+          "checks": [
+            "works_in_a_page"
           ]
         }
       ]
@@ -116,6 +137,13 @@
             "survives_refresh",
             "survives_crash",
             "forgotten_after_save"
+          ]
+        },
+        {
+          "rules": "rules/designcraft-host.toml",
+          "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes",
+          "checks": [
+            "works_in_a_page"
           ]
         }
       ]
@@ -181,6 +209,13 @@
             "saves_when_hidden",
             "second_tab",
             "forgotten_after_save"
+          ]
+        },
+        {
+          "rules": "rules/soundcraft-host.toml",
+          "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes",
+          "checks": [
+            "works_in_a_page"
           ]
         }
       ]
