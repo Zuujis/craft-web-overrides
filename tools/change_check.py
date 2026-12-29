@@ -708,9 +708,12 @@ frames[0].postMessage({{type: {json.dumps(self.bench.app.name + ":open")}, name:
         self.wait("dirty", dirty=True)
 
     def save(self):
-        """Saves as a person does. Enter is for the dialog some apps show first."""
+        """Saves as a person does. Enter is for the dialog some apps show first; EffectCraft asks for a new project's name
+        in the browser's own prompt, where OK takes the name it proposes."""
         with self:
             self.bench.app.save(self.tab)
+            with contextlib.suppress(Problem):
+                self.tab.call("POST", "/alert/accept", {})
         for last in (False, True):
             try:
                 return self.wait("save", 12)
