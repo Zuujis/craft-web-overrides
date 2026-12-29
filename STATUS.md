@@ -1,12 +1,12 @@
 # Status
 
-Last run 2026-12-29 17:21 UTC.
+Last run 2026-12-29 17:43 UTC.
 
 | App | Result |
 | --- | --- |
 | cadcraft | built cadcraft-0.22.1-zb116b60b |
 | deckcraft | built deckcraft-0.21.0-zb590d829 |
-| designcraft | built designcraft-0.23.0-zd2ccb75f |
+| designcraft | built designcraft-0.23.0-z03d719fa |
 | effectcraft | built effectcraft-0.27.0-za43f688b |
 | filmcraft | built filmcraft-0.21.1-zace19cb9 |
 | gridcraft | built gridcraft-0.20.0-ze6153f65 |
@@ -20,7 +20,7 @@ Last run 2026-12-29 17:21 UTC.
 
 - **cadcraft** 0.22.1-zb116b60b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/cadcraft-0.22.1-zb116b60b)): patches/cadcraft.patch; Zuujis/craft-libs:web-recovery@26704d38f0; Zuujis/craft-libs:web-dwg@d6bce59e5c
 - **deckcraft** 0.21.0-zb590d829 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/deckcraft-0.21.0-zb590d829)): rules/deckcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
-- **designcraft** 0.23.0-zd2ccb75f ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-zd2ccb75f)): rules/designcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
+- **designcraft** 0.23.0-z03d719fa ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/designcraft-0.23.0-z03d719fa)): rules/designcraft.toml; rules/designcraft-host.toml; Zuujis/craft-libs:web-recovery@26704d38f0
 - **effectcraft** 0.27.0-za43f688b ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/effectcraft-0.27.0-za43f688b)): patches/effectcraft.patch
 - **filmcraft** 0.21.1-zace19cb9 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/filmcraft-0.21.1-zace19cb9)): rules/filmcraft.toml
 - **gridcraft** 0.20.0-ze6153f65 ([release](https://github.com/Zuujis/craft-web-overrides/releases/tag/gridcraft-0.20.0-ze6153f65)): rules/gridcraft.toml; Zuujis/craft-libs:web-recovery@26704d38f0
