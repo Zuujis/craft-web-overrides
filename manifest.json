@@ -156,23 +156,27 @@
     "version": "0.25.0"
   },
   "soundcraft": {
-    "dir": "0.21.0-ze86a3d69",
-    "id": "e86a3d69",
+    "dir": "0.21.0-z37383a24",
+    "id": "37383a24",
     "patches": [
       {
         "patch": "rules/soundcraft.toml",
         "why": "The web build had no crash recovery: unsaved work was lost on reload. Unsaved sessions are copied to IndexedDB (craft-web-recovery) and offered back after a reload or crash"
       },
       {
+        "patch": "rules/soundcraft-host.toml",
+        "why": "Zuujis Files could not open documents in the app: its web build did not speak the messages that a page framing a Craft app uses (craft-web-host). It now opens the page's file, hands its saves back instead of downloading them, and says when there are unsaved changes"
+      },
+      {
         "patch": "Zuujis/craft-libs:web-recovery@26704d38f0",
         "why": "craft-web-recovery: crash-recovery copies of unsaved documents in the browser (IndexedDB, one Web Lock per tab, counted only after commit), the unload guard and download helpers; shared by every app's web save fixes, not in storytold's craft-libs yet (storytold/craft-libs#124)"
       }
     ],
-    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-ze86a3d69",
-    "sha256": "26c344ba33c48d2c32ce45d05199ccbdf963259101f5ed4a7f5328652451585b",
-    "source": "553df3203dd2254b2566539f649d2d92641abb03",
+    "release": "https://github.com/Zuujis/craft-web-overrides/releases/tag/soundcraft-0.21.0-z37383a24",
+    "sha256": "e10ecae74f28086822fb00b55476850a334944ba263e8ff7a3d817cd81f19d86",
+    "source": "2741d80a9fae3e9a4715abb9334431b750e3f896",
     "upstream_tag": "v0.21.0",
-    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/soundcraft-0.21.0-ze86a3d69/soundcraft-web-0.21.0.zip",
+    "url": "https://github.com/Zuujis/craft-web-overrides/releases/download/soundcraft-0.21.0-z37383a24/soundcraft-web-0.21.0.zip",
     "version": "0.21.0"
   },
   "vectorcraft": {
